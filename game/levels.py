@@ -25,6 +25,16 @@ PHYSICS = {
     "bar_height": 24,      # spinning bars only hit you below this height
     "fall_time": 0.9,      # seconds of falling before respawn / elimination
     "coyote_time": 0.08,   # grace period to still jump just after running off an edge
+    # Grabbing (hold the grab key next to someone) and shoving (tap it).
+    "grab_reach": 26,      # how far past touching you can grab (px)
+    "grab_hold": 1.6,      # longest you can hold on
+    "grab_cooldown": 1.0,  # wait after letting go before grabbing again (0.5 s after a miss)
+    "grab_immune": 1.2,    # someone just let go of can't be grabbed again for this long
+    "grab_slow": 0.55,     # the grabber's running speed while holding
+    "held_slow": 0.3,      # the held player's speed
+    "shove_tap": 0.25,     # let go sooner than this and it's a shove
+    "shove_speed": 340,    # how hard a shove pushes (px/s)
+    "struggle": 2,         # jump presses that break free
 }
 
 PLAYER_COUNT = 12

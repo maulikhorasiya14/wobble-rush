@@ -5,7 +5,7 @@ import { botIntent, makeBrain } from "./bots.js";
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rand = (a, b) => a + Math.random() * (b - a);
-const NO_INTENT = Object.freeze({ mx: 0, my: 0, jump: false, dive: false });
+const NO_INTENT = Object.freeze({ mx: 0, my: 0, jump: false, dive: false, grab: false });
 
 export class World {
   /**
@@ -167,6 +167,9 @@ export class World {
       lives: p.isHuman ? (this.level.human_lives ?? 0) : 0,
       speedMul: p.isHuman ? 1 : (0.84 + 0.16 * skill) * (this.level.bot_pace ?? 1),
       score: 0, tail: false, team, immune: 0, tileOn: null,
+      // Grabbing: who this body holds / is held by (ids), timers and the key state.
+      grab: null, heldBy: null, hb: 0, grabbing: false, grabKey: false, grabPrev: false,
+      grabT: 0, grabCd: 0, grabImm: 0, struggle: 0,
       brain: p.isHuman ? null : makeBrain(skill),
     };
   }
@@ -438,6 +441,7 @@ export class World {
     }
     this._collideObstacles();
     this._collideBodies();
+    this._updateGrabs(dt);
     for (const b of this.bodies) if (!this.external.has(b.id)) this._floorCheck(b, dt);
     if (this.tiles) this._updateTiles(dt);
     if (this.ghosts.length) this._updateGhosts(dt);
@@ -624,6 +628,7 @@ export class World {
   }
 
   _control(b, it, dt) {
+    b.grabKey = !!it.grab;   // (read every step so a press is never missed)
     if (b.falling) return;
     const P = this.P;
     const ground = b.z <= 0;
@@ -636,7 +641,16 @@ export class World {
       let mx = it.mx || 0, my = it.my || 0;
       const m = Math.hypot(mx, my);
       if (m > 1) { mx /= m; my /= m; }
-      const maxS = P.max_speed * b.speedMul;
+      const held = !!b.heldBy;
+      const maxS = P.max_speed * b.speedMul * (b.grabbing ? P.grab_slow ?? 1 : 1) * (held ? P.held_slow ?? 1 : 1);
+      if (held && it.jump && ground) {
+        // Held: a jump is a wriggle to break free instead (see _updateGrabs).
+        it.usedJump = true;
+        b.struggle++;
+        b.squash = 0.5;
+        this.events.push({ type: "struggle", id: b.id, x: b.x, y: b.y });
+        it = { ...it, jump: false, dive: false };
+      }
       const tx = mx * maxS, ty = my * maxS;
       if (ground || m > 0.05) {
         const acc = (ground ? P.ground_accel * (b.onIce ? 0.2 : 1) : P.air_accel) * dt;
@@ -981,6 +995,152 @@ export class World {
     }
   }
 
+  // ---------------------------------------------------------------- grabbing
+
+  /**
+   * Grab and shove. Hold the grab key next to someone in front of you to hold
+   * on (both of you slow down; in Ribbon Rumble you take their tail); tap it to
+   * shove them. Holds are short, the held player can wriggle free, and nobody
+   * can be grabbed again straight after being let go, so nobody gets stuck.
+   *
+   * Characters moved by another browser (multiplayer) only get the verdict
+   * here (``heldBy``, ``grabbing``, "shove" events); their own browser applies it.
+   */
+  _updateGrabs(dt) {
+    const P = this.P;
+    if (P.grab_reach === undefined || this.level.no_grab) return;
+    const byId = (id) => this.bodies.find((o) => o.id === id);
+    // Wriggles reported by other browsers arrive as events.
+    for (const e of this.events) {
+      if (e.type === "struggle" && !e.counted && this.external.has(e.id)) {
+        e.counted = true;
+        const o = byId(e.id);
+        if (o) o.struggle++;
+      }
+    }
+    for (const b of this.bodies) {
+      b.grabCd = Math.max(0, b.grabCd - dt);
+      b.grabImm = Math.max(0, b.grabImm - dt);
+    }
+    for (const b of this.bodies) {
+      const pressed = b.grabKey && !b.grabPrev;
+      b.grabPrev = b.grabKey;
+      if (b.grab) {
+        const t = byId(b.grab);
+        b.grabT += dt;
+        const lost = !t || !this._grabbable(b, t, 2 * this.R + P.grab_reach + 30) || t.struggle >= P.struggle;
+        if (lost || !b.grabKey || b.grabT >= P.grab_hold || b.stun > 0 || !this._canGrab(b)) {
+          const shove = !lost && !b.grabKey && b.grabT < P.shove_tap;
+          this._release(b, t, shove);
+        } else if (!this.external.has(t.id)) {
+          this._pull(b, t);
+        }
+        continue;
+      }
+      if (!pressed || b.grabCd > 0 || b.stun > 0 || !this._canGrab(b)) continue;
+      const t = this._grabTarget(b);
+      if (!t) {
+        b.grabCd = 0.5;
+        this.events.push({ type: "grabmiss", id: b.id, x: b.x, y: b.y });
+        continue;
+      }
+      b.grab = t.id;
+      b.grabbing = true;
+      b.grabT = 0;
+      t.heldBy = b.id;
+      t.hb = this.bodies.indexOf(b) + 1;
+      t.struggle = 0;
+      this.events.push({ type: "grab", id: b.id, target: t.id, x: t.x, y: t.y });
+      // Ribbon Rumble: grabbing the tail holder takes the tail.
+      if (this.game === "tag" && t.tail && !b.tail && t.immune <= 0) {
+        t.tail = false;
+        b.tail = true;
+        b.immune = 3;
+        t.stun = Math.max(t.stun, 0.4);
+        this.events.push({ type: "tag", id: b.id, from: t.id, x: t.x, y: t.y });
+      }
+    }
+  }
+
+  _canGrab(b) {
+    return !b.eliminated && !b.hidden && !b.falling && !b.finished && !b.diving && !b.heldBy && b.z < 30;
+  }
+
+  _grabbable(b, t, reach) {
+    if (t === b || t.eliminated || t.hidden || t.falling || t.finished || Math.abs(t.z - b.z) > 30) return false;
+    return Math.hypot(t.x - b.x, t.y - b.y) <= reach;
+  }
+
+  /** The nearest player in front of you within reach who can be grabbed. */
+  _grabTarget(b) {
+    const reach = 2 * this.R + this.P.grab_reach;
+    let best = null, bd = Infinity;
+    for (const t of this.bodies) {
+      if (!this._grabbable(b, t, reach) || t.heldBy || t.grab || t.grabImm > 0) continue;
+      const dx = t.x - b.x, dy = t.y - b.y, d = Math.hypot(dx, dy) || 1;
+      if ((dx * b.fx + dy * b.fy) / d < 0.3) continue;   // must be roughly in front
+      if (d < bd) { bd = d; best = t; }
+    }
+    return best;
+  }
+
+  /** Keep a held body close to whoever holds it (bodies this browser moves). */
+  _pull(b, t) {
+    const near = 2 * this.R + 8;
+    const dx = b.x - t.x, dy = b.y - t.y, d = Math.hypot(dx, dy);
+    if (d > near) {
+      const k = Math.min(1, (d - near) / d) * 0.5;
+      t.x += dx * k;
+      t.y += dy * k;
+    }
+  }
+
+  /** Let go. ``shove``: a quick tap pushes them away. */
+  _release(b, t, shove) {
+    const P = this.P;
+    b.grab = null;
+    b.grabbing = false;
+    b.grabCd = P.grab_cooldown;
+    if (!t) return;
+    const freed = t.struggle >= P.struggle;
+    t.heldBy = null;
+    t.hb = 0;
+    t.struggle = 0;
+    t.grabImm = P.grab_immune;
+    if (freed) {
+      this.events.push({ type: "breakfree", id: t.id, by: b.id, x: t.x, y: t.y });
+      return;
+    }
+    if (!shove) {
+      this.events.push({ type: "release", id: b.id, target: t.id, x: t.x, y: t.y });
+      return;
+    }
+    let dx = t.x - b.x, dy = t.y - b.y;
+    const d = Math.hypot(dx, dy) || 1;
+    dx /= d; dy /= d;
+    this.events.push({ type: "shove", id: t.id, by: b.id, dx, dy, x: t.x, y: t.y });
+    if (!this.external.has(t.id)) this.applyShove(t, dx, dy);
+  }
+
+  /** A shove's push (also called by a player's own browser when the host says they were shoved). */
+  applyShove(t, dx, dy) {
+    const sp = this.P.shove_speed ?? 340;
+    t.vx += dx * sp;
+    t.vy += dy * sp;
+    t.vz = Math.max(t.vz, 120);
+    t.z = Math.max(t.z, 0.01);
+    t.stun = Math.max(t.stun, 0.35);
+    t.hitT = 0.2;
+    t.diving = false;
+  }
+
+  /** Multiplayer, our own body: stay close to whoever holds us (they move in another browser). */
+  _followHolder(b) {
+    if (!b.heldBy) return;
+    const h = this.bodies.find((o) => o.id === b.heldBy);
+    if (h) this._pull(h, b);
+  }
+
   // ---------------------------------------------------------------- new obstacles
 
   /**
@@ -1102,6 +1262,7 @@ export class World {
     this._control(b, intent, dt);
     this._integrate(b, dt);
     this._checkPad(b);
+    this._followHolder(b);
     if (!b.eliminated && !b.falling) {
       this._collideOne(b);
       if (this.ball) this._ballBlocks(b);

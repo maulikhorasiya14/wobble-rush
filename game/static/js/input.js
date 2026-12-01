@@ -9,13 +9,14 @@ const MOVE = {
 };
 const JUMP = new Set(["Space"]);
 const DIVE = new Set(["ShiftLeft", "ShiftRight", "KeyE"]);
+const GRAB = new Set(["KeyQ"]);           // hold to grab, tap to shove (also the left mouse button in play)
 const BUFFER = 0.1;
 
-// Gamepad (standard mapping): A jumps, B or X dives, Start pauses, the left stick
-// or d-pad moves, the right stick looks around, LB / RB switch who you watch.
+// Gamepad (standard mapping): A jumps, B or X dives, Y or RT grabs, Start pauses,
+// the left stick or d-pad moves, the right stick looks around, LB / RB switch who you watch.
 const PAD_DEAD = 0.2;
 const PAD_LOOK = 900;          // camera "mouse pixels" per second at full tilt
-const PAD = { A: 0, B: 1, X: 2, LB: 4, RB: 5, START: 9, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
+const PAD = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, RT: 7, START: 9, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
 const FAKE_EVENT = { preventDefault() {}, repeat: false, target: null };
 
 function deadzone(v) {
@@ -29,7 +30,10 @@ export class Input {
     this.diveT = 0;
     this.enabled = false;
     this.onKey = null; // optional (code) => void for menus
-    this.intent = { mx: 0, my: 0, jump: false, dive: false, usedJump: false, usedDive: false };
+    this.intent = { mx: 0, my: 0, jump: false, dive: false, grab: false, usedJump: false, usedDive: false };
+    this.mouseGrab = false;    // left button held while the mouse is captured
+    this.touchGrab = false;    // the on-screen GRAB button
+    this.padGrab = false;
     this.stick = [0, 0];       // touch joystick, -1..1 on each axis
     this.pad = [0, 0];         // gamepad left stick / d-pad
     this.padDown = [];         // gamepad buttons held last frame
@@ -40,7 +44,7 @@ export class Input {
       if (e.target instanceof HTMLInputElement && !["range", "checkbox"].includes(e.target.type)) return;
       if (this.onKey) this.onKey(e.code, e);
       if (!this.enabled) return;
-      if (MOVE[e.code] || JUMP.has(e.code) || DIVE.has(e.code)) e.preventDefault();
+      if (MOVE[e.code] || JUMP.has(e.code) || DIVE.has(e.code) || GRAB.has(e.code)) e.preventDefault();
       if (e.repeat) return;
       this.down.add(e.code);
       if (JUMP.has(e.code)) this.jumpT = BUFFER;
@@ -61,13 +65,16 @@ export class Input {
       }
     });
     window.addEventListener("wheel", (e) => { if (this.enabled) this.wheel += e.deltaY; }, { passive: true });
-    window.addEventListener("blur", () => this.down.clear());
+    window.addEventListener("mousedown", (e) => { if (e.button === 0 && this.enabled && document.pointerLockElement) this.mouseGrab = true; });
+    window.addEventListener("mouseup", (e) => { if (e.button === 0) this.mouseGrab = false; });
+    window.addEventListener("blur", () => { this.down.clear(); this.mouseGrab = this.touchGrab = false; });
   }
 
   // ---- touch controls (touch.js) ----
   setStick(x, y) { this.stick = [x, y]; }
   pressJump() { if (this.enabled) this.jumpT = BUFFER; }
   pressDive() { if (this.enabled) this.diveT = BUFFER; }
+  setGrab(on) { this.touchGrab = !!on && this.enabled; }
   addLook(dx, dy) {
     if (!this.enabled) return;
     this.lookX += dx;
@@ -81,7 +88,7 @@ export class Input {
   poll(dt) {
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     const gp = [...pads].find((p) => p && p.connected);
-    if (!gp) { this.pad = [0, 0]; this.padDown = []; return; }
+    if (!gp) { this.pad = [0, 0]; this.padDown = []; this.padGrab = false; return; }
     const held = (i) => !!gp.buttons[i]?.pressed;
     const pressed = (i) => held(i) && !this.padDown[i];
     const key = (code) => this.onKey?.(code, FAKE_EVENT);
@@ -96,6 +103,7 @@ export class Input {
     if (this.enabled) {
       if (pressed(PAD.A)) this.jumpT = BUFFER;
       if (pressed(PAD.B) || pressed(PAD.X)) this.diveT = BUFFER;
+      this.padGrab = held(PAD.Y) || held(PAD.RT);
       this.lookX += deadzone(gp.axes[2] || 0) * PAD_LOOK * dt;
       this.lookY += deadzone(gp.axes[3] || 0) * PAD_LOOK * dt;
     } else if (pressed(PAD.A)) {
@@ -129,6 +137,7 @@ export class Input {
     }
     it.jump = this.jumpT > 0;
     it.dive = this.diveT > 0 && !it.jump;
+    it.grab = this.mouseGrab || this.touchGrab || this.padGrab || [...GRAB].some((c) => this.down.has(c));
     this.jumpT = Math.max(0, this.jumpT - dt);
     this.diveT = Math.max(0, this.diveT - dt);
     return it;
@@ -146,5 +155,6 @@ export class Input {
     this.stick = [0, 0];
     this.jumpT = this.diveT = 0;
     this.lookX = this.lookY = this.wheel = 0;
+    this.mouseGrab = this.touchGrab = this.padGrab = false;
   }
 }

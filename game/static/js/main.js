@@ -685,8 +685,8 @@ function enterPlay(mode, lvl, roundLabel) {
   $("hud-round").textContent = roundLabel;
   app.lastSection = null;
   const look = graphics === "3d" ? " \u00b7 Mouse look \u00b7 Wheel zoom" : "";
-  $("hud-keys").textContent = `WASD move${look} \u00b7 SPACE jump \u00b7 SHIFT dive \u00b7 `
-    + (app.mp ? "ESC menu (the game keeps going)" : "ESC pause");
+  $("hud-keys").textContent = `WASD move${look} \u00b7 SPACE jump \u00b7 SHIFT dive \u00b7 Q / click grab \u00b7 `
+    + (app.mp ? "T chat \u00b7 ESC menu (the game keeps going)" : "ESC pause");
   $("hud-level").textContent = lvl.name;
   const best = pbFor(lvl.id);
   $("hud-pb").textContent = best == null ? "--" : `${best.toFixed(2)}s`;
@@ -937,6 +937,10 @@ function playSounds(events) {
     else if (e.type === "tag" && e.id === fid) sfx.tagGrab();
     else if (e.type === "tag" && e.from === fid) sfx.tagLost();
     else if (e.type === "star" && e.id === fid) sfx.star(e.v);
+    else if (["grab", "shove", "breakfree"].includes(e.type) && me && Math.hypot(e.x - me.x, e.y - me.y) < HEAR) {
+      const fn = { grab: "grab", shove: "shove", breakfree: "breakFree" }[e.type];
+      at(spotOf(e.x, e.y, me), () => sfx[fn]());
+    }
     else if ((e.type === "star" || e.type === "kick" || e.type === "tag") && me && Math.hypot(e.x - me.x, e.y - me.y) < HEAR) {
       at({ ...spotOf(e.x, e.y, me), vol: spotOf(e.x, e.y, me).vol * 0.6 }, () => (e.type === "tag" ? sfx.tagGrab() : sfx[e.type](e.v)));
     } else if (e.id === fid && OWN_SOUNDS.includes(e.type)) {

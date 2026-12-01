@@ -23,6 +23,51 @@ export function makeBrain(skill) {
 }
 
 export function botIntent(b, w, dt) {
+  const it = moveIntent(b, w, dt);
+  it.grab = grabIntent(b, w, it, dt);
+  return it;
+}
+
+/**
+ * Grabbing: chase tail holders in Ribbon Rumble, tangle with opponents near
+ * the ball in Goal Rush, and now and then shove someone in the way. Held bots
+ * wriggle (jump) to break free.
+ */
+function grabIntent(b, w, it, dt) {
+  const br = b.brain, P = w.P;
+  if (P.grab_reach === undefined || w.level.no_grab || w.status !== "running") return false;
+  if (b.heldBy) {
+    if (b.z <= 0 && Math.random() < (1.5 + br.skill * 3) * dt) it.jump = true;
+    return false;
+  }
+  if (b.grab) return w.time < (br.holdUntil || 0);
+  if (b.grabCd > 0 || b.stun > 0 || b.z > 0 || b.diving || b.finished) return false;
+  const reach = 2 * w.R + P.grab_reach - 4;
+  for (const o of w.bodies) {
+    if (o === b || o.eliminated || o.hidden || o.falling || o.finished || o.heldBy || o.grabImm > 0) continue;
+    const dx = o.x - b.x, dy = o.y - b.y, d = Math.hypot(dx, dy);
+    if (d > reach || (dx * b.fx + dy * b.fy) / (d || 1) < 0.5) continue;
+    let rate = 0, hold = 0.12;   // grabs per second while someone's in reach; a short hold is a shove
+    if (w.game === "tag") {
+      if (o.tail && !b.tail && o.immune <= 0) { rate = 6 + br.skill * 10; hold = 0.6; }
+    } else if (w.type === "team") {
+      if (o.team !== b.team && w.ball && Math.hypot(o.x - w.ball.x, o.y - w.ball.y) < 170) {
+        rate = 0.8 + br.skill;
+        hold = Math.random() < 0.5 ? 0.12 : 0.7;
+      }
+    } else {
+      rate = 0.12 + br.skill * 0.12;   // races and survival: the odd cheeky shove
+      if (Math.random() < 0.3) hold = 0.5 + Math.random() * 0.6;
+    }
+    if (rate && Math.random() < rate * dt) {
+      br.holdUntil = w.time + hold;
+      return true;
+    }
+  }
+  return false;
+}
+
+function moveIntent(b, w, dt) {
   const br = b.brain;
   const it = { mx: 0, my: 0, jump: false, dive: false };
   if (b.stun > 0 || b.falling) return it;

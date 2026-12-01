@@ -485,6 +485,8 @@ function animateCharacter(c, b, x, y, z, dt, clock, P) {
   }
   sy *= 1 + a.jelly * 0.35;
   sxz *= 1 - a.jelly * 0.18;
+  // Held by someone: wriggle.
+  if (b.hb || b.heldBy) { sxz *= 1 + Math.sin(clock * 30) * 0.05; sy *= 1 - Math.sin(clock * 30) * 0.04; }
   const breathe = 1 + Math.sin(clock * 2.4 + a.phase) * 0.015 * (1 - a.stride);
   c.pivot.scale.set(sxz, sy * breathe, sxz);
   c.pivot.position.y = ground ? Math.abs(Math.sin(a.phase)) * 0.14 * a.stride : 0;
@@ -509,7 +511,11 @@ function animateCharacter(c, b, x, y, z, dt, clock, P) {
   // Arms
   const [al, ar] = c.arms;
   const tumbling = a.ragdoll > 0 || b.falling || (b.stun > 0 && !b.sliding);
-  if (b.diving || b.sliding) {
+  if (b.grabbing && !tumbling) {
+    // Reaching out and holding on.
+    al.rotation.set(-1.45, 0, -0.15);
+    ar.rotation.set(-1.45, 0, 0.15);
+  } else if (b.diving || b.sliding) {
     al.rotation.set(2.9, 0, -0.25);
     ar.rotation.set(2.9, 0, 0.25);
   } else if (tumbling || (!ground && b.vz < -150)) {
@@ -2181,6 +2187,13 @@ export class Renderer3D {
         }
         case "finish": P.confetti({ ...pos, y: 1 }, 50); break;
         case "emote": if (c) showEmote(c, e.emote, world.clock); break;
+        case "grab": P.burst({ ...pos, y: 1.1 }, 6, 0xffffff, 2, 0.25, 0.1, { vy: 1 }); break;
+        case "shove": {
+          P.burst({ ...pos, y: 1 }, 10, 0x40d9ff, 4, 0.35, 0.12, { vy: 2, g: 6 });
+          if (c) { c.anim.spin.set((e.dy || 0) * 6, 0, -(e.dx || 0) * 6); c.anim.ragdoll = 0.3; }
+          break;
+        }
+        case "breakfree": P.burst({ ...pos, y: 1 }, 12, 0xffe066, 3, 0.4, 0.12, { vy: 3, g: 6 }); break;
         case "checkpoint": P.burst({ ...pos, y: 0.8 }, 18, 0x3c9cff, 4, 0.7, 0.18, { vy: 4, g: 8 }); break;
         case "cannon": P.burst({ ...pos, y: 1.6 }, 10, 0xffffff, 3, 0.5, 0.2, { vy: 2, grow: 1.2 }); break;
         case "pad": P.burst({ ...pos, y: 0.6 }, 14, 0x3dffb8, 3, 0.5, 0.12, { vy: 4, g: 6 }); break;

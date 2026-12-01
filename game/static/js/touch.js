@@ -33,6 +33,7 @@ export class TouchControls {
       <div class="t-stick hidden"><div class="t-knob"></div></div>
       <button class="t-btn t-jump" aria-label="Jump">JUMP</button>
       <button class="t-btn t-dive" aria-label="Dive">DIVE</button>
+      <button class="t-btn t-grab" aria-label="Grab (hold) or shove (tap)">GRAB</button>
       <div class="t-top">
         <button class="t-small t-full" aria-label="Full screen">&#x26F6;</button>
         <button class="t-small t-pause" aria-label="Pause">II</button>
@@ -59,6 +60,12 @@ export class TouchControls {
     press(".t-jump", () => input.pressJump());
     press(".t-dive", () => input.pressDive());
     press(".t-pause", () => actions.pause());
+    // Grab is held: on while the finger stays on the button.
+    const grab = root.querySelector(".t-grab");
+    press(".t-grab", () => { input.setGrab(true); grab.classList.add("held"); });
+    const ungrab = (e) => { e.preventDefault(); input.setGrab(false); grab.classList.remove("held"); };
+    grab.addEventListener("touchend", ungrab);
+    grab.addEventListener("touchcancel", ungrab);
     press(".t-full", () => toggleFullscreen());
     for (const b of root.querySelectorAll(".t-watch button")) {
       b.addEventListener("touchstart", (e) => {

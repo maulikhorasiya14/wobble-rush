@@ -493,9 +493,15 @@ export class Multiplayer {
   frame(dt, playing) {
     const w = this.world;
     if (dt > 0) this.fps = this.fps ? this.fps * 0.95 + (1 / dt) * 0.05 : 1 / dt;
+    const before = w.events.length;
     if (!this.mirror.frame()) return 1; // nothing from the host yet
     const mine = this.own();
     if (!mine) return 1;
+    // The host says someone shoved us: take the push here, where we move.
+    for (let k = before; k < w.events.length; k++) {
+      const e = w.events[k];
+      if (e.type === "shove" && e.id === this.me && !mine.eliminated) w.applyShove(mine, e.dx || 0, e.dy || 0);
+    }
     this.acc += dt;
     let n = 0;
     while (this.acc >= STEP && n < 40) {

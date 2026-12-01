@@ -721,6 +721,11 @@ html, body { overscroll-behavior: none; touch-action: manipulation; -webkit-tap-
   right: calc(max(24px, env(safe-area-inset-right)) + 104px); bottom: max(22px, env(safe-area-inset-bottom));
   width: 70px; height: 70px; background: rgba(255,79,160,0.9); color: #fff;
 }
+#touch .t-grab {
+  right: calc(max(24px, env(safe-area-inset-right)) + 14px); bottom: calc(max(28px, env(safe-area-inset-bottom)) + 104px);
+  width: 66px; height: 66px; background: rgba(64,217,255,0.9);
+}
+#touch .t-grab.held { transform: scale(0.92); background: rgba(64,217,255,1); }
 #touch .t-top {
   position: fixed; top: max(8px, env(safe-area-inset-top)); right: max(8px, env(safe-area-inset-right));
   display: flex; gap: 8px;
@@ -734,7 +739,7 @@ html, body { overscroll-behavior: none; touch-action: manipulation; -webkit-tap-
   display: flex; align-items: center; gap: 10px; color: #fff; font: 600 15px var(--font);
   text-shadow: 0 1px 3px rgba(0,0,0,0.6);
 }
-#touch.no-move .t-jump, #touch.no-move .t-dive, #touch.no-move .t-stick { display: none; }
+#touch.no-move .t-jump, #touch.no-move .t-dive, #touch.no-move .t-grab, #touch.no-move .t-stick { display: none; }
 /* The keyboard reminder means nothing while you're on touch controls. */
 body.touch-play #hud-keys, body.touch-play #look-hint { display: none; }
 /* Make room for the pause and full-screen buttons in the top-right corner. */

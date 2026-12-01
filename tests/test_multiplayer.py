@@ -54,7 +54,7 @@ def conn(db):
 
 def row(x, y, z=0, flags=0):
     """A full state report body (see encodeBody in netsync.js)."""
-    return [x, y, z] + [0] * 15 + [flags]
+    return [x, y, z] + [0] * 16 + [flags]
 
 
 def say(lobby, c, **msg):
@@ -150,12 +150,12 @@ def test_bots_fill_the_show(lobby, conn):
 def test_states_go_to_host_and_snapshots_to_everyone(lobby, conn):
     code, host, (a, b) = make_room(lobby, conn, rounds=2)
     say(lobby, host, t="start")
-    say(lobby, a, t="state", s=[1.5, 2, "x", True] + [0] * 15, ev=[{"type": "jump", "x": 3, "y": 4}, {"type": "hack"}])
+    say(lobby, a, t="state", s=[1.5, 2, "x", True] + [0] * 16, ev=[{"type": "jump", "x": 3, "y": 4}, {"type": "hack"}])
     got = host.last("state")
-    assert got == {"t": "state", "id": a.id, "at": None, "s": [1.5, 2, 0, 0] + [0] * 15, "ev": [{"type": "jump", "x": 3, "y": 4}]}
+    assert got == {"t": "state", "id": a.id, "at": None, "s": [1.5, 2, 0, 0] + [0] * 16, "ev": [{"type": "jump", "x": 3, "y": 4}]}
     # Rows too short to check are dropped.
     say(lobby, a, t="state", s=[1, 2], ev=[])
-    assert len(host.last("state")["s"]) == 19
+    assert len(host.last("state")["s"]) == 20
     say(lobby, a, t="snap", i=0)  # only the host may send snapshots
     assert "snap" not in b.kinds()
     say(lobby, host, t="snap", i=0, b=[])
