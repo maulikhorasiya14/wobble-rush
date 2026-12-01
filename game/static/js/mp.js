@@ -339,8 +339,20 @@ export class Multiplayer {
     if (status !== null) st.textContent = status;
     st.classList.toggle("ready", ok);
     const start = $("btn-lobby-start");
-    start.classList.toggle("hidden", !host);
-    start.disabled = !ok || room.phase !== "lobby";
+    if (room.public) {
+      // Quick Play: everyone can vote to start now instead of waiting.
+      const readyCount = (room.ready || []).length;
+      const iAmReady = (room.ready || []).includes(this.me);
+      start.classList.toggle("hidden", room.phase !== "lobby");
+      start.disabled = iAmReady;
+      start.textContent = iAmReady
+        ? this.ui.t("lobby.waitingOthers", "Waiting for others ({n}/{total})", { n: readyCount, total: room.players.length })
+        : this.ui.t("lobby.startNow", "Start now");
+    } else {
+      start.textContent = this.ui.t("lobby.start", "Start show");
+      start.classList.toggle("hidden", !host);
+      start.disabled = !ok || room.phase !== "lobby";
+    }
   }
 
   /** The invite link for this room (the ?room= link opens the game ready to join). */
@@ -390,7 +402,7 @@ export class Multiplayer {
   }
 
   start() {
-    this.send({ t: "start" });
+    this.send(this.room?.public ? { t: "ready" } : { t: "start" });
   }
 
   // ------------------------------------------------------------ rounds

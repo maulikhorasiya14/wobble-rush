@@ -830,7 +830,7 @@ body.touch-play .hud-right { right: max(7%, 116px); }
 .lobby-players .mini:hover { opacity: 1; background: #f1ebff; }
 .lobby-players .mini.on { opacity: 1; }
 .lobby-players .mini.danger { color: var(--red-dark); }
-#screen-lobby.public .lobby-settings, #screen-lobby.public #btn-lobby-start { display: none; }
+#screen-lobby.public .lobby-settings { display: none; }
 .lobby-chat { display: flex; flex-direction: column; gap: 0.35em; margin: 0.4em 0; }
 .chat-log { list-style: none; margin: 0; padding: 0; max-height: 5.5em; overflow: auto; font-size: 0.85em; }
 .chat-log:empty { display: none; }

@@ -220,5 +220,7 @@
  "show.share": "Share victory card",
  "share.title": "I WON THE CROWN!",
  "share.stats": "Level {level} · {crowns} crowns",
- "share.text": "I won the crown in Wobble Rush!"
+ "share.text": "I won the crown in Wobble Rush!",
+ "lobby.startNow": "Start now",
+ "lobby.waitingOthers": "Waiting for others ({n}/{total})"
 }

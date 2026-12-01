@@ -220,5 +220,7 @@
  "show.share": "Bagikan kartu kemenangan",
  "share.title": "AKU MEREBUT MAHKOTA!",
  "share.stats": "Level {level} · {crowns} mahkota",
- "share.text": "Aku merebut mahkota di Wobble Rush!"
+ "share.text": "Aku merebut mahkota di Wobble Rush!",
+ "lobby.startNow": "Mulai sekarang",
+ "lobby.waitingOthers": "Menunggu yang lain ({n}/{total})"
 }

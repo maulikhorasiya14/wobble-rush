@@ -41,7 +41,7 @@ from .levels import (BOT_NAMES, LEVELS, MAX_ROOM_PLAYERS, MP_BOT_OPTIONS, MP_ROU
 CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ"  # no I or O: easy to read out loud
 CODE_LEN = 4
 MAX_ROOMS = 100
-INTRO_SECONDS = 5      # round intro card before the 3-2-1 countdown
+INTRO_SECONDS = 3      # round intro card before the 3-2-1 countdown
 RESULT_SECONDS = 6     # result card between rounds
 STATE_EVENTS = {"jump", "dive", "land", "hit", "pad", "fall", "respawn", "bump", "struggle"}
 ROUND_TIMEOUT = rules.MAX_TIME + 60  # give up on a round the host never finishes
@@ -58,6 +58,7 @@ UNFAIR_NOTICE = 40     # rejected reports in a round before the player is told
 EMOTE_GAP = 1.2        # seconds between one player's emotes
 QUICK_WAIT = 15        # Quick Play: seconds a public room waits for people before bots fill it
 QUICK_FULL_WAIT = 3    # ...and when it fills up with people
+QUICK_READY_WAIT = 2   # ...and when everyone in it pressed "Start now"
 QUICK_ROUNDS = 3
 QUICK_CHAT = ("hi", "gl", "gg", "nice", "oops", "wait", "ready", "again", "thanks", "wow")
 CHAT_RATE, CHAT_BURST = 0.5, 3   # quick-chat lines per second, and how many at once
@@ -106,6 +107,7 @@ class Conn:
         self.dropped_at: float | None = None # connection lost; may still resume
         self.look: dict = {}                 # cosmetics worn (from the player's saved profile)
         self.emotes: set[str] = set()        # emotes this player has unlocked
+        self.ready = False                   # Quick Play: pressed "Start now"
         self.last_emote = 0.0
         self.fps = 0.0                       # how smoothly this browser runs (reported in pings)
         self.slow = 0                        # browser-run rounds where it couldn't keep up
@@ -194,6 +196,7 @@ class Room:
             "rounds": self.rounds, "bots": self.bots, "players": self.people(),
             "max": MAX_ROOM_PLAYERS, "round": self.index if self.phase != "lobby" else None,
             "public": self.public, "starts_in": max(0, round(self.starts_at - time.time())) if self.starts_at else None,
+            "ready": [p.id for p in self.players if getattr(p, "ready", False)],
         }
 
     def broadcast(self, msg, skip: Conn | None = None, droppable: bool = False) -> None:
@@ -275,6 +278,8 @@ class Lobby:
                 self._kick(conn, msg)
             elif kind == "quick":
                 self._quick(conn, msg)
+            elif kind == "ready":
+                self._ready(conn)
             elif kind == "leave":
                 self.disconnect(conn)
 
@@ -450,6 +455,8 @@ class Lobby:
 
     def _begin_show(self, room: Room, conn: Conn | None = None) -> None:
         room.starts_at = None
+        for p in room.players:
+            p.ready = False
         people = room.players[:MAX_ROOM_PLAYERS]
         n_bots = max(0, room.bots - len(people))
         total = len(people) + n_bots
@@ -672,6 +679,16 @@ class Lobby:
             return conn.send({"t": "error", "message": "That show just filled up.", "retry": True})
         self._profile(conn, msg)
         self._add(room, conn)
+
+    def _ready(self, conn: Conn) -> None:
+        """Quick Play: "Start now". Once everyone in the room has pressed it, go."""
+        room = conn.room
+        if not room or not room.public or room.phase != "lobby":
+            return
+        conn.ready = True
+        if all(p.ready for p in room.players):
+            self._schedule_public(room, QUICK_READY_WAIT)
+        room.broadcast(room.state())
 
     def _schedule_public(self, room: Room, seconds: float) -> None:
         """A public room starts by itself; until then more people can be matched in."""

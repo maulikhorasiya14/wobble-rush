@@ -171,3 +171,18 @@ def test_room_and_quickplay_endpoints(client):
     assert len(code) == 4
     q = client.post("/api/quickplay").get_json()
     assert q["new"] is True and len(q["code"]) == 4 and q["code"] != code
+
+
+def test_everyone_ready_starts_a_public_show_now(lobby, conn):
+    a, b = conn(), conn()
+    quick(lobby, a)
+    code = a.last("joined")["code"]
+    quick(lobby, b, code)
+    room = lobby.rooms[code]
+    say(lobby, a, t="ready")
+    assert a.last("room")["ready"] == [a.id]
+    assert room.starts_at - multiplayer.time.time() > multiplayer.QUICK_READY_WAIT + 1, "not until everyone is ready"
+    say(lobby, b, t="ready")
+    assert room.starts_at - multiplayer.time.time() <= multiplayer.QUICK_READY_WAIT + 0.5
+    lobby.advance(code)
+    assert len(a.last("round")["roster"]) == MAX_ROOM_PLAYERS

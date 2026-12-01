@@ -28,6 +28,7 @@ class FakeConn:
         self.look = {}
         self.emotes = set()
         self.last_emote = 0.0
+        self.ready = False
 
     def close(self, wait=False):
         self.closed = True

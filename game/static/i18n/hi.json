@@ -220,5 +220,7 @@
  "show.share": "जीत कार्ड शेयर करें",
  "share.title": "मैंने ताज जीता!",
  "share.stats": "लेवल {level} · {crowns} ताज",
- "share.text": "मैंने वॉबल रश में ताज जीता!"
+ "share.text": "मैंने वॉबल रश में ताज जीता!",
+ "lobby.startNow": "अभी शुरू करें",
+ "lobby.waitingOthers": "दूसरों का इंतज़ार ({n}/{total})"
 }

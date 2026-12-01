@@ -220,5 +220,7 @@
  "show.share": "Compartilhar cartão da vitória",
  "share.title": "GANHEI A COROA!",
  "share.stats": "Nível {level} · {crowns} coroas",
- "share.text": "Ganhei a coroa no Wobble Rush!"
+ "share.text": "Ganhei a coroa no Wobble Rush!",
+ "lobby.startNow": "Começar agora",
+ "lobby.waitingOthers": "Esperando os outros ({n}/{total})"
 }
