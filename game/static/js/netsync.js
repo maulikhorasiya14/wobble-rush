@@ -87,7 +87,7 @@ export function decodeBody(row) {
 }
 
 /** Everything a watching browser needs to draw this moment of the round. */
-export function makeSnapshot(world, index, events) {
+export function makeSnapshot(world, index, events, now = performance.now() / 1000) {
   const o = {};
   for (const [key, fields] of Object.entries(DYNAMIC)) {
     if (world[key].length) o[key] = world[key].map((it) => fields.map((f) => pack(it[f])));
@@ -99,7 +99,7 @@ export function makeSnapshot(world, index, events) {
     });
   }
   return {
-    t: "snap", i: index, wt: r3(performance.now() / 1000), s: world.status, cd: r3(world.countdown), tm: r3(world.time), ck: r3(world.clock),
+    t: "snap", i: index, wt: r3(now), s: world.status, cd: r3(world.countdown), tm: r3(world.time), ck: r3(world.clock),
     ar: r1(world.arenaR), q: world.qualify,
     b: world.bodies.map(encodeBody),
     o,

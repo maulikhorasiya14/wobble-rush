@@ -1,3 +1,4 @@
 flask>=3.0
 flask-sock>=0.7
+mini-racer>=0.12   # runs multiplayer rounds on the server (optional: without it a browser runs them)
 pytest>=8.0

@@ -23,6 +23,8 @@ class FakeConn:
         self.owner = None
         self.closed = False
         self.dropped_at = None
+        self.fps = 0.0
+        self.slow = 0
 
     def close(self, wait=False):
         self.closed = True

@@ -1,6 +1,7 @@
 // Multiplayer: rooms joined with a code, up to 20 people per show.
-// The server (game/multiplayer.py) runs the show. The room host's browser runs
-// each round in a worker (hostworker.js); every browser plays the host's
+// The server (game/multiplayer.py) runs the show and, normally, each round too
+// (game/simhost.py). Without the server's engine, one player's browser runs the
+// round in a worker (hostworker.js) instead. Every browser plays the round's
 // snapshots back smoothly and moves its own character itself (netsync.js).
 import { encodeBody, Mirror, SHARED_EVENTS, STATE_EVERY } from "./netsync.js";
 import { World } from "./world.js";
@@ -30,7 +31,10 @@ export class Multiplayer {
     this.spectate = null;
     this.timers = [];
     // Heartbeat so the server notices if this browser silently drops off.
-    this.beat = setInterval(() => this.send({ t: "ping" }), 5000);
+    // It also says how smoothly this browser runs, so the server can pick the
+    // best device to run a round when it can't run it itself.
+    this.fps = 0;
+    this.beat = setInterval(() => this.send({ t: "ping", fps: Math.round(this.fps) }), 5000);
   }
 
   // ------------------------------------------------------------ connection
@@ -317,6 +321,7 @@ export class Multiplayer {
       this.worker.onmessage = ({ data: m }) => {
         // Normally the worker talks to the server itself; this is the fallback
         // where the page passes its messages on.
+        if (m.t === "perf") { this.send({ t: "perf", late: m.late, sps: m.sps }); return; }
         if (m.t !== "relay") return;
         this.send(m.text);
         if (m.text.startsWith('{"t":"snap"') && this.mirror && this.round && this.isHost) {
@@ -364,6 +369,7 @@ export class Multiplayer {
    */
   frame(dt, playing) {
     const w = this.world;
+    if (dt > 0) this.fps = this.fps ? this.fps * 0.95 + (1 / dt) * 0.05 : 1 / dt;
     if (!this.mirror.frame()) return 1; // nothing from the host yet
     const mine = this.own();
     if (!mine) return 1;

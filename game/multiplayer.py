@@ -10,11 +10,16 @@ sends back what everyone should see ("snapshots").
     player browser --state--> server --state--> host's game worker (runs the round)
     player browser <--snap--- server <--snap--- host's game worker
 
-The host's worker has its own connection ("attach", proved with a secret the
-host's page was given), so the round never waits on the host's page.
+Normally the *server* runs each round itself (game/simhost.py runs the same
+JavaScript in an embedded engine), so no player's device has to keep up for
+everyone else. Without that engine, the round runs in a browser instead: the
+player whose device has been performing best ("round host"). That browser's
+worker has its own connection ("attach", proved with a secret its page was
+given), so the round never waits on the page.
 
-If the host leaves, the next player in the room becomes host and the current
-round starts again.
+If the room host leaves, the next player becomes host; a server-run round
+just carries on. A browser-run round restarts with a new round host, and a
+round host that can't keep up is replaced from the next round on.
 """
 from __future__ import annotations
 
@@ -29,7 +34,7 @@ from collections import deque
 
 from . import rules
 from .levels import (BOT_NAMES, LEVELS, MAX_ROOM_PLAYERS, MP_BOT_OPTIONS, MP_ROUND_OPTIONS,
-                     PALETTE, make_show)
+                     PALETTE, PHYSICS, make_show)
 
 CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ"  # no I or O: easy to read out loud
 CODE_LEN = 4
@@ -40,8 +45,10 @@ STATE_EVENTS = {"jump", "dive", "land", "hit", "pad", "fall", "respawn", "bump"}
 ROUND_TIMEOUT = rules.MAX_TIME + 60  # give up on a round the host never finishes
 IDLE_TIMEOUT = 120     # browsers send a heartbeat every few seconds; silent ones are dropped
 RESUME_GRACE = 20      # a dropped connection keeps its place this long, so a Wi-Fi blip can rejoin
-HOST_RESUME_GRACE = 8  # ...shorter for the host: the round waits on them
+HOST_RESUME_GRACE = 8  # ...shorter for the round host: a browser-run round waits on them
                        # (generous: background tabs may only get to send one a minute)
+SERVER_HOST = "server" # the round "host" id when the server runs the round
+SLOW_LATE = 0.25       # a round host whose worker misses this share of its ticks is too slow
 
 
 def clean_name(raw) -> str | None:
@@ -70,6 +77,8 @@ class Conn:
         self.sim: Conn | None = None         # host only: its game worker's connection
         self.owner: Conn | None = None       # set on a game worker's connection
         self.dropped_at: float | None = None # connection lost; may still resume
+        self.fps = 0.0                       # how smoothly this browser runs (reported in pings)
+        self.slow = 0                        # browser-run rounds where it couldn't keep up
         self._q: deque[list] = deque()  # [text, droppable, key]
         self._cv = threading.Condition()
         # This thread is the only one that writes to the socket: the socket
@@ -137,6 +146,9 @@ class Room:
         self.gen = 0              # bumps whenever the show moves on; stale timers check it
         self.timer: threading.Timer | None = None
         self.pending = None       # (gen, fn) waiting on the timer
+        self.sim = None           # simhost.ServerSim running this room's rounds (server-run)
+        self.round_host: Conn | None = None  # browser running the round (browser-run rounds)
+        self.browser_only = False # the server engine failed here: run rounds in a browser
 
     def people(self) -> list[dict]:
         return [{"id": p.id, "name": p.name, "color": p.color} for p in self.players]
@@ -158,8 +170,9 @@ class Room:
 class Lobby:
     """All rooms on this server. Every method runs under one lock."""
 
-    def __init__(self, rng: random.Random | None = None, timers: bool = True, db=None):
+    def __init__(self, rng: random.Random | None = None, timers: bool = True, db=None, sims=None):
         self.db = db              # game.db.Database: where players' progress is saved
+        self.sims = sims          # simhost.SimPool: runs rounds on the server (None: in a browser)
         self.rooms: dict[str, Room] = {}
         self.players: dict[str, Conn] = {}  # player id -> connection
         self.lock = threading.RLock()
@@ -188,6 +201,9 @@ class Lobby:
                 self._state(conn, msg)
             return
         if kind == "ping":
+            fps = msg.get("fps")
+            if isinstance(fps, (int, float)) and not isinstance(fps, bool) and 0 <= fps <= 1000:
+                conn.fps = fps if not conn.fps else conn.fps * 0.7 + fps * 0.3
             conn.send({"t": "pong", "at": msg.get("at")})
             return
         with self.lock:
@@ -210,6 +226,8 @@ class Lobby:
                 self._start(conn)
             elif kind == "round_end":
                 self._round_end(conn, msg)
+            elif kind == "perf":
+                self._perf(conn, msg)
             elif kind == "leave":
                 self.disconnect(conn)
 
@@ -227,6 +245,8 @@ class Lobby:
         room.players[room.players.index(old)] = conn
         if room.host is old:
             room.host = conn
+        if room.round_host is old:
+            room.round_host = conn
         self.players[conn.id] = conn
         old.room, old.sim = None, None
         old.close()
@@ -256,9 +276,10 @@ class Lobby:
         conn.send({"t": "attached"})
 
     def _to_round(self, room: Room) -> Conn:
-        """Where messages for the running round go: the host's game worker if attached."""
-        sim = room.host.sim
-        return sim if sim is not None and not sim.closed else room.host
+        """Browser-run round: where its messages go (the round host's worker if attached)."""
+        host = room.round_host or room.host
+        sim = host.sim
+        return sim if sim is not None and not sim.closed else host
 
     def _error(self, conn: Conn, message: str) -> None:
         conn.send({"t": "error", "message": message})
@@ -381,25 +402,72 @@ class Lobby:
         cfg = room.plan[room.index]
         qualify = max(1, min(cfg["qualify"], len(room.roster) - 1))
         room.phase = "round"
+        seed = self.rng.randrange(2 ** 31)   # same random door/tile layout for everyone
+        on_server = self.sims is not None and not room.browser_only
+        room.round_host = None if on_server else self._pick_round_host(room)
         room.round_msg = {
             "t": "round", "index": room.index, "total": len(room.plan), "level": cfg["level"],
             "qualify": qualify, "final": room.index == len(room.plan) - 1,
-            "roster": room.roster, "host": room.host.id, "intro": INTRO_SECONDS,
-            # Same random door/tile layout for everyone in the round.
-            "seed": self.rng.randrange(2 ** 31),
+            "roster": room.roster, "host": SERVER_HOST if on_server else room.round_host.id,
+            "intro": INTRO_SECONDS, "seed": seed,
         }
         room.broadcast(room.round_msg)
+        if on_server:
+            self._start_sim(room, cfg["level"], qualify, seed)
         self._later(room, INTRO_SECONDS + ROUND_TIMEOUT, self._round_timeout)
+
+    def _pick_round_host(self, room: Room) -> Conn:
+        """For a browser-run round: the player whose device runs the game best.
+        The room host keeps it unless someone is clearly smoother; anyone who
+        couldn't keep up in an earlier round goes to the back of the queue."""
+        def score(p: Conn) -> float:
+            return (p.fps or 30.0) / (1 + 2 * p.slow)
+        best = max(room.players, key=score)
+        host = room.host
+        return host if score(host) >= 0.8 * score(best) else best
+
+    def _start_sim(self, room: Room, level: str, qualify: int, seed: int) -> None:
+        from .simhost import ServerSim
+        if room.sim is None:
+            code = room.code
+
+            def on_snap(text, room=room):
+                if room.phase == "round":
+                    room.broadcast(text, droppable=True)
+
+            def on_end(msg, room=room):
+                with self.lock:
+                    if self.rooms.get(code) is room:
+                        self._finish_round(room, msg)
+
+            def on_error(err, room=room):
+                with self.lock:
+                    if self.rooms.get(code) is room and room.phase == "round":
+                        room.browser_only = True
+                        room.broadcast({"t": "notice", "message": "The round hit a problem, so it's starting again."})
+                        self._start_round(room)
+
+            room.sim = ServerSim(self.sims, on_snap, on_end, on_error)
+        room.sim.start({
+            "level": LEVELS[level], "physics": PHYSICS, "roster": room.roster, "qualify": qualify,
+            # Browsers count the intro, then 3-2-1 (see mp.js): start together with them.
+            "countdown": INTRO_SECONDS + 3, "index": room.index, "seed": seed,
+        })
+
+    def _stop_sim(self, room: Room) -> None:
+        if room.sim is not None:
+            room.sim.stop()
 
     def _round_timeout(self, room: Room) -> None:
         if room.phase == "round":
+            self._stop_sim(room)
             room.broadcast({"t": "notice", "message": "The round got stuck, so the show has ended."})
             room.roster = []
             self._show_over(room)
 
     def _snap(self, conn: Conn, text: str, from_worker: bool = False) -> None:
         room = conn.room
-        if room and room.host is conn and room.phase == "round":
+        if room and room.round_host is conn and room.phase == "round":
             # From the worker, everyone (the host's page too) needs it; relayed
             # by the host's page, the page already has it.
             room.broadcast(text, skip=None if from_worker else conn, droppable=True)
@@ -422,11 +490,32 @@ class Lobby:
                                if k in e and (k == "type" or isinstance(e[k], (int, float)))})
         at = msg.get("at")
         at = at if isinstance(at, (int, float)) and not isinstance(at, bool) else None
-        self._to_round(room).send({"t": "state", "id": conn.id, "at": at, "s": row, "ev": events})
+        state = {"t": "state", "id": conn.id, "at": at, "s": row, "ev": events}
+        if room.round_host is None and room.sim is not None:
+            room.sim.state(state)
+        else:
+            self._to_round(room).send(state)
+
+    def _perf(self, conn: Conn, msg: dict) -> None:
+        """A round host's worker says how well it keeps up."""
+        room = conn.room
+        late = msg.get("late")
+        if not room or room.round_host is not conn or not isinstance(late, (int, float)):
+            return
+        if late > SLOW_LATE and not getattr(conn, "_slow_this_round", False):
+            conn._slow_this_round = True
+            conn.slow += 1   # someone else runs the next round
 
     def _round_end(self, conn: Conn, msg: dict) -> None:
+        """A browser-run round finished (sent by the round host's game)."""
         room = conn.room
-        if not room or room.host is not conn or room.phase != "round" or msg.get("index") != room.index:
+        if not room or room.round_host is not conn or room.phase != "round":
+            return
+        conn._slow_this_round = False
+        self._finish_round(room, msg)
+
+    def _finish_round(self, room: Room, msg: dict) -> None:
+        if room.phase != "round" or msg.get("index") != room.index:
             return
         ids = {r["id"] for r in room.roster}
         qualified = msg.get("qualified")
@@ -470,6 +559,8 @@ class Lobby:
 
     def _show_over(self, room: Room) -> None:
         self._cancel(room)
+        self._stop_sim(room)
+        room.round_host = None
         winners = room.roster if len(room.roster) <= 1 or room.index == len(room.plan) - 1 else []
         winner_ids = {w["id"] for w in winners}
         here = {p.id for p in room.players}
@@ -534,21 +625,27 @@ class Lobby:
                 room.players.remove(conn)
             if not room.players:
                 self._cancel(room)
+                self._stop_sim(room)
                 self.rooms.pop(room.code, None)
                 return
             was_host = room.host is conn
             if was_host:
                 room.host = room.players[0]
+            ran_round = room.round_host is conn
             in_round = any(r["id"] == conn.id for r in room.roster)
             room.roster = [r for r in room.roster if r["id"] != conn.id]
             room.broadcast(room.state())
-            if room.phase == "round":
-                if was_host:
-                    room.broadcast({"t": "notice", "message": f"The host left. {room.host.name} is the new host: restarting the round."})
-                    self._start_round(room)
-                elif in_round:
+            if room.phase == "round" and ran_round:
+                # The browser running the round is gone: start it again on another.
+                who = "The host" if was_host else f"{conn.name}, whose device was running the round,"
+                room.broadcast({"t": "notice", "message": f"{who} left: restarting the round."})
+                self._start_round(room)
+            elif room.phase == "round" and in_round:
+                if room.round_host is None and room.sim is not None:
+                    room.sim.left(conn.id)
+                else:
                     self._to_round(room).send({"t": "left", "id": conn.id})
-            elif room.phase == "lobby" and was_host:
+            if was_host and not ran_round:
                 room.broadcast({"t": "notice", "message": f"{room.host.name} is the new host."})
 
     # ------------------------------------------------------------ timers
@@ -586,7 +683,7 @@ class Lobby:
             for room in list(self.rooms.values()):
                 for p in list(room.players):
                     dropped = getattr(p, "dropped_at", None)
-                    grace = HOST_RESUME_GRACE if room.host is p else RESUME_GRACE
+                    grace = HOST_RESUME_GRACE if room.round_host is p else RESUME_GRACE
                     if (dropped is not None and now - dropped > grace) or now - getattr(p, "last_seen", now) > IDLE_TIMEOUT:
                         gone.append(p)
             for p in gone:
@@ -612,7 +709,12 @@ def init_multiplayer(app) -> Lobby:
     # No library pings: they'd be written from another thread (see Conn). The
     # browser sends its own heartbeat instead and reap() drops silent ones.
     app.config.setdefault("SOCK_SERVER_OPTIONS", {"ping_interval": None, "max_message_size": 1 << 20})
-    lobby = Lobby(db=app.extensions["wobble_db"])
+    sims = None
+    if app.config.get("SERVER_SIM", True):
+        from . import simhost
+        if simhost.available():
+            sims = simhost.SimPool(app.config.get("SIM_LANES"))
+    lobby = Lobby(db=app.extensions["wobble_db"], sims=sims)
     app.extensions["wobble_lobby"] = lobby
     sock = Sock(app)
     sockets: dict[Conn, object] = {}
