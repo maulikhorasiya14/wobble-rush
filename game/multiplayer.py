@@ -33,6 +33,8 @@ import uuid
 from collections import deque
 
 from . import anticheat, progression, rules
+from .directory import LocalDirectory
+from .ratelimit import RateLimiter
 from .levels import (BOT_NAMES, LEVELS, MAX_ROOM_PLAYERS, MP_BOT_OPTIONS, MP_ROUND_OPTIONS,
                      PALETTE, PHYSICS, make_show)
 
@@ -54,6 +56,15 @@ ROW_X, ROW_Y, ROW_Z, ROW_FLAGS = 0, 1, 2, 18
 FLAG_FALLING, FLAG_ELIMINATED = 1 << 1, 1 << 3
 UNFAIR_NOTICE = 40     # rejected reports in a round before the player is told
 EMOTE_GAP = 1.2        # seconds between one player's emotes
+QUICK_WAIT = 15        # Quick Play: seconds a public room waits for people before bots fill it
+QUICK_FULL_WAIT = 3    # ...and when it fills up with people
+QUICK_ROUNDS = 3
+QUICK_CHAT = ("hi", "gl", "gg", "nice", "oops", "wait", "ready", "again", "thanks", "wow")
+CHAT_RATE, CHAT_BURST = 0.5, 3   # quick-chat lines per second, and how many at once
+
+
+def normalize_code(raw) -> str:
+    return "".join(raw.split()).upper() if isinstance(raw, str) else ""
 
 
 def _utcnow():
@@ -170,6 +181,9 @@ class Room:
         self.browser_only = False # the server engine failed here: run rounds in a browser
         self.guards: dict[str, anticheat.MotionGuard] = {}  # player id -> this round's movement check
         self.trusted_show = True  # every round of this show so far was run by the server
+        self.public = False       # a Quick Play room: anyone can be matched in, it starts by itself
+        self.starts_at: float | None = None  # public rooms: when the next show starts (wall clock)
+        self.banned: set[str] = set()        # player ids the host kicked out
 
     def people(self) -> list[dict]:
         return [{"id": p.id, "name": p.name, "color": p.color, "look": p.look} for p in self.players]
@@ -179,6 +193,7 @@ class Room:
             "t": "room", "code": self.code, "host": self.host.id, "phase": self.phase,
             "rounds": self.rounds, "bots": self.bots, "players": self.people(),
             "max": MAX_ROOM_PLAYERS, "round": self.index if self.phase != "lobby" else None,
+            "public": self.public, "starts_in": max(0, round(self.starts_at - time.time())) if self.starts_at else None,
         }
 
     def broadcast(self, msg, skip: Conn | None = None, droppable: bool = False) -> None:
@@ -191,8 +206,10 @@ class Room:
 class Lobby:
     """All rooms on this server. Every method runs under one lock."""
 
-    def __init__(self, rng: random.Random | None = None, timers: bool = True, db=None, sims=None):
+    def __init__(self, rng: random.Random | None = None, timers: bool = True, db=None, sims=None, directory=None):
         self.db = db              # game.db.Database: where players' progress is saved
+        self.directory = directory or LocalDirectory()  # room codes and public rooms, across processes
+        self.chat_limit = RateLimiter(rate=CHAT_RATE, burst=CHAT_BURST)
         self.sims = sims          # simhost.SimPool: runs rounds on the server (None: in a browser)
         self.rooms: dict[str, Room] = {}
         self.players: dict[str, Conn] = {}  # player id -> connection
@@ -251,6 +268,12 @@ class Lobby:
                 self._perf(conn, msg)
             elif kind == "emote":
                 self._emote(conn, msg)
+            elif kind == "chat":
+                self._chat(conn, msg)
+            elif kind == "kick":
+                self._kick(conn, msg)
+            elif kind == "quick":
+                self._quick(conn, msg)
             elif kind == "leave":
                 self.disconnect(conn)
 
@@ -327,7 +350,9 @@ class Lobby:
             return self._error(conn, "You're already in a room.")
         if len(self.rooms) >= MAX_ROOMS:
             return self._error(conn, "This server has too many rooms open right now.")
-        code = self._new_code()
+        code = self._claim_code(msg.get("code"))
+        if code is None:
+            return self._error(conn, "That room code is already taken. Try again.")
         room = Room(code, conn)
         if msg.get("rounds") in MP_ROUND_OPTIONS:
             room.rounds = msg["rounds"]
@@ -340,11 +365,12 @@ class Lobby:
     def _join(self, conn: Conn, msg: dict) -> None:
         if conn.room:
             return self._error(conn, "You're already in a room.")
-        code = msg.get("code")
-        code = "".join(code.split()).upper() if isinstance(code, str) else ""
+        code = normalize_code(msg.get("code"))
         room = self.rooms.get(code)
         if not room:
             return self._error(conn, f"No room with code {code or '?'}. Check the code and try again.")
+        if conn.player_id and conn.player_id in room.banned:
+            return self._error(conn, "The host removed you from this room.")
         if len(room.players) >= MAX_ROOM_PLAYERS:
             return self._error(conn, f"Room {code} is full ({MAX_ROOM_PLAYERS} players).")
         self._profile(conn, msg)
@@ -375,13 +401,29 @@ class Lobby:
                    "intro": INTRO_SECONDS, "result": RESULT_SECONDS})
         if conn.color != wanted:
             conn.send({"t": "notice", "message": "Someone in this room already has your colour, so you've been given a different one."})
+        if room.public and room.phase == "lobby" and len(room.players) >= MAX_ROOM_PLAYERS:
+            self._schedule_public(room, QUICK_FULL_WAIT)   # full of people: go soon
         room.broadcast(room.state())
+        self._publish(room)
 
-    def _new_code(self) -> str:
-        while True:
+    def new_code(self) -> str:
+        """Reserve a fresh room code (unique across every server process)."""
+        for _ in range(200):
             code = "".join(self.rng.choice(CODE_CHARS) for _ in range(CODE_LEN))
-            if code not in self.rooms:
+            if code not in self.rooms and self.directory.reserve(code):
                 return code
+        raise RuntimeError("no free room codes")
+
+    def _claim_code(self, wanted) -> str | None:
+        """The code for a room being created here: one reserved earlier over
+        HTTP (so the proxy could route this socket by it), or a new one."""
+        if wanted is None:
+            return self.new_code()
+        code = normalize_code(wanted)
+        if len(code) != CODE_LEN or code in self.rooms:
+            return None
+        self.directory.reserve(code)   # (already ours if it came from /api/rooms/new)
+        return code
 
     def _settings(self, conn: Conn, msg: dict) -> None:
         room = conn.room
@@ -397,17 +439,23 @@ class Lobby:
 
     def _start(self, conn: Conn) -> None:
         room = conn.room
-        if not room or room.host is not conn:
+        if not room or room.host is not conn or room.public:
             return
         if room.phase != "lobby":
             return self._error(conn, "A show is already running.")
+        self._begin_show(room, conn)
+
+    def _begin_show(self, room: Room, conn: Conn | None = None) -> None:
+        room.starts_at = None
         people = room.players[:MAX_ROOM_PLAYERS]
         n_bots = max(0, room.bots - len(people))
         total = len(people) + n_bots
         if total < room.rounds + 1:
             need = room.rounds + 1
-            return self._error(conn, f"A {room.rounds}-round show needs at least {need} players. "
-                                     "Invite more friends, add bots or pick fewer rounds.")
+            if conn is not None:
+                self._error(conn, f"A {room.rounds}-round show needs at least {need} players. "
+                                  "Invite more friends, add bots or pick fewer rounds.")
+            return
         room.plan = make_show(room.rounds, self.rng, players=total)
         room.roster = [{"id": p.id, "name": p.name, "color": p.color, "isHuman": True, "look": p.look} for p in people]
         room.roster += self._bots(n_bots, {p.color for p in people})
@@ -417,6 +465,7 @@ class Lobby:
         room.index = 0
         room.trusted_show = True
         self._start_round(room)
+        self._publish(room)
 
     def _bots(self, n: int, used_colors: set[str]) -> list[dict]:
         names = BOT_NAMES[:]
@@ -563,6 +612,99 @@ class Lobby:
         conn.last_emote = now
         room.broadcast({"t": "emote", "from": conn.id, "id": eid})
 
+    # ------------------------------------------------------------ social
+
+    def _chat(self, conn: Conn, msg: dict) -> None:
+        """Quick chat: one of the preset lines (shown in each player's own language)."""
+        room, line = conn.room, msg.get("id")
+        if not room or line not in QUICK_CHAT or not self.chat_limit.allow(conn.id or "?"):
+            return
+        room.broadcast({"t": "chat", "from": conn.id, "id": line})
+
+    def _kick(self, conn: Conn, msg: dict) -> None:
+        """The host of a private room removes someone (they can't rejoin it)."""
+        room = conn.room
+        if not room or room.host is not conn or room.public:
+            return
+        target = next((p for p in room.players if p.id == msg.get("id")), None)
+        if target is None or target is conn:
+            return
+        if target.player_id:
+            room.banned.add(target.player_id)
+        target.send({"t": "kicked", "message": "The host removed you from the room."})
+        self.disconnect(target)
+        room.broadcast({"t": "notice", "message": f"{target.name} was removed from the room."})
+
+    # ------------------------------------------------------------ Quick Play
+
+    def find_public(self) -> str | None:
+        """The best open public room anywhere (fullest first), if any."""
+        try:
+            rooms = self.directory.open_public()
+        except Exception:
+            rooms = [{"code": c} for c, r in self.rooms.items()
+                     if r.public and r.phase == "lobby" and len(r.players) < MAX_ROOM_PLAYERS]
+        return rooms[0]["code"] if rooms else None
+
+    def _quick(self, conn: Conn, msg: dict) -> None:
+        """Quick Play: join the public room with this code, or open it. Without a
+        code (one server, no proxy) pick or open one here."""
+        if conn.room:
+            return self._error(conn, "You're already in a room.")
+        code = normalize_code(msg.get("code")) or self.find_public() or self.new_code()
+        room = self.rooms.get(code)
+        if room is None:
+            if len(self.rooms) >= MAX_ROOMS:
+                return self._error(conn, "This server has too many rooms open right now.")
+            self.directory.reserve(code)
+            room = Room(code, conn)
+            room.public = True
+            room.rounds = QUICK_ROUNDS
+            room.bots = MAX_ROOM_PLAYERS      # bots fill every empty spot
+            self.rooms[code] = room
+            self._schedule_public(room, QUICK_WAIT)
+        elif not room.public or room.phase != "lobby" or len(room.players) >= MAX_ROOM_PLAYERS:
+            return conn.send({"t": "error", "message": "That show just filled up.", "retry": True})
+        self._profile(conn, msg)
+        self._add(room, conn)
+
+    def _schedule_public(self, room: Room, seconds: float) -> None:
+        """A public room starts by itself; until then more people can be matched in."""
+        start = time.time() + seconds
+        if room.starts_at is not None and room.starts_at <= start:
+            return   # already starting sooner
+        room.starts_at = start
+        self._later(room, seconds, self._auto_start)
+
+    def _auto_start(self, room: Room) -> None:
+        if room.public and room.phase == "lobby" and room.players:
+            self._begin_show(room)
+
+    def _publish(self, room: Room) -> None:
+        """Tell the directory whether Quick Play can send people to this room."""
+        if not room.public:
+            return
+        if room.phase == "lobby" and 0 < len(room.players) < MAX_ROOM_PLAYERS:
+            self._safe(self.directory.publish, room.code, {
+                "players": len(room.players), "max": MAX_ROOM_PLAYERS, "phase": room.phase, "starts_at": room.starts_at})
+        else:
+            self._safe(self.directory.unpublish, room.code)
+
+    def heartbeat(self) -> None:
+        """Every few seconds: keep this process's codes and public rooms fresh in the directory."""
+        with self.lock:
+            rooms = list(self.rooms.values())
+        for room in rooms:
+            self._safe(self.directory.refresh, room.code)
+            self._publish(room)
+
+    @staticmethod
+    def _safe(fn, *args):
+        try:
+            return fn(*args)
+        except Exception:   # the directory (Redis) being down must not break rooms already running
+            return None
+
     def _perf(self, conn: Conn, msg: dict) -> None:
         """A round host's worker says how well it keeps up."""
         room = conn.room
@@ -654,7 +796,10 @@ class Lobby:
         room.phase = "lobby"
         room.plan, room.roster, room.results, room.round_msg = [], [], {}, None
         room.index = 0
+        if room.public and room.players:
+            self._schedule_public(room, QUICK_WAIT)
         room.broadcast(room.state())
+        self._publish(room)
 
     def _save_round(self, conn: Conn, res: dict, index: int, plan: list[dict], trusted: bool):
         """Save a round's personal best and, for rounds the server ran itself
@@ -717,6 +862,7 @@ class Lobby:
                 self._cancel(room)
                 self._stop_sim(room)
                 self.rooms.pop(room.code, None)
+                self._safe(self.directory.release, room.code)
                 return
             was_host = room.host is conn
             if was_host:
@@ -725,6 +871,7 @@ class Lobby:
             in_round = any(r["id"] == conn.id for r in room.roster)
             room.roster = [r for r in room.roster if r["id"] != conn.id]
             room.broadcast(room.state())
+            self._publish(room)
             if room.phase == "round" and ran_round:
                 # The browser running the round is gone: start it again on another.
                 who = "The host" if was_host else f"{conn.name}, whose device was running the round,"
@@ -804,14 +951,19 @@ def init_multiplayer(app) -> Lobby:
         from . import simhost
         if simhost.available():
             sims = simhost.SimPool(app.config.get("SIM_LANES"))
-    lobby = Lobby(db=app.extensions["wobble_db"], sims=sims)
+    from .directory import make_directory
+    lobby = Lobby(db=app.extensions["wobble_db"], sims=sims, directory=make_directory(app.config.get("REDIS_URL")))
     app.extensions["wobble_lobby"] = lobby
     sock = Sock(app)
     sockets: dict[Conn, object] = {}
 
     def reaper():
+        beat = 0
         while True:
             time.sleep(1)
+            beat += 1
+            if beat % 5 == 0:
+                lobby.heartbeat()
             for conn in lobby.reap():
                 conn.close(wait=True)
                 ws = sockets.get(conn)

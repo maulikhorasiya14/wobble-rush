@@ -489,7 +489,7 @@ kbd {
 .btn.mp-btn i { font-style: normal; font-size: 0.7em; letter-spacing: -0.15em; }
 .btn.mp-btn small { font-weight: 600; font-size: 0.65em; opacity: 0.75; letter-spacing: 0; }
 .mp-card { text-align: center; }
-.mp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1em; margin-top: 0.8em; }
+.mp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1em; margin-top: 0.8em; }
 .mp-box {
   background: #f4eeff; border-radius: 1em; padding: 0.8em 1em 1.1em;
   display: flex; flex-direction: column; align-items: center; gap: 0.6em;
@@ -815,3 +815,35 @@ body.touch-play .hud-right { right: max(7%, 116px); }
 .emote-bar button:hover { transform: scale(1.1); }
 .emote-bar.in-play { left: 50%; transform: translateX(-50%); top: 4.2em; bottom: auto; }
 .lobby-emote { margin-left: 0.4em; font-size: 1.3em; animation: pop-in 0.3s ease; }
+
+/* ---- Quick Play, invites, quick chat, player controls */
+.online-row { display: flex; gap: 0.5em; }
+.online-row .btn.mp-btn { flex: 1; padding-left: 0.3em; padding-right: 0.3em; flex-direction: column; gap: 0; line-height: 1.15; }
+.btn.quick-btn { background: linear-gradient(#5ff2c0, #20c98f); }
+.btn.friends-btn { background: linear-gradient(#a7c4ff, #6f97ff); }
+.lobby-invite { margin-left: auto; }
+.lobby-players .mini {
+  font: inherit; font-size: 0.8em; border: none; background: transparent; cursor: pointer; padding: 0.1em 0.3em;
+  border-radius: 0.5em; opacity: 0.55;
+}
+.lobby-players .mini:hover { opacity: 1; background: #f1ebff; }
+.lobby-players .mini.on { opacity: 1; }
+.lobby-players .mini.danger { color: var(--red-dark); }
+#screen-lobby.public .lobby-settings, #screen-lobby.public #btn-lobby-start { display: none; }
+.lobby-chat { display: flex; flex-direction: column; gap: 0.35em; margin: 0.4em 0; }
+.chat-log { list-style: none; margin: 0; padding: 0; max-height: 5.5em; overflow: auto; font-size: 0.85em; }
+.chat-log:empty { display: none; }
+.chat-buttons { display: flex; flex-wrap: wrap; gap: 0.3em; }
+.chip { font: inherit; font-size: 0.8em; border: 2px solid #e2d9fb; background: #fff; border-radius: 1em; padding: 0.15em 0.65em; cursor: pointer; color: var(--ink); }
+.chip:hover { border-color: var(--violet); }
+.feed div.chat b { color: #ffe28a; }
+.qc-menu {
+  position: absolute; left: 50%; top: 8.5em; transform: translateX(-50%); z-index: 45;
+  display: grid; grid-template-columns: repeat(2, minmax(9em, 1fr)); gap: 0.3em;
+  background: rgba(27, 15, 69, 0.85); padding: 0.6em; border-radius: 1em;
+}
+.qc-menu.hidden { display: none; }
+.qc-menu button { font: inherit; text-align: left; border: none; border-radius: 0.6em; padding: 0.35em 0.6em; background: rgba(255, 255, 255, 0.92); cursor: pointer; color: var(--ink); }
+.qc-menu button:hover { background: #fff; }
+.qc-menu kbd { font-size: 0.75em; }
+.emote-bar:not(.mp) .chat-toggle { display: none; }

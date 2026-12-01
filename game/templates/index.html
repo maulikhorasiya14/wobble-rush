@@ -87,7 +87,10 @@
         </div>
       </div>
       <button id="btn-play" class="btn play">PLAY</button>
-      <button id="btn-mp" class="btn mp-btn"><i>&#9679;&#9679;</i>MULTIPLAYER <small>up to 20 friends</small></button>
+      <div class="online-row">
+        <button id="btn-quick" class="btn mp-btn quick-btn"><i>&#9889;</i>QUICK PLAY <small>online</small></button>
+        <button id="btn-mp" class="btn mp-btn friends-btn"><i>&#9679;&#9679;</i>FRIENDS <small>room code</small></button>
+      </div>
     </div>
   </section>
 
@@ -255,6 +258,11 @@
       </label>
       <div class="mp-grid">
         <div class="mp-box">
+          <h3>Quick Play</h3>
+          <p class="muted">Get matched with other players online. Shows start within about 15 seconds; bots fill any empty spots.</p>
+          <button id="btn-mp-quick" class="btn big primary">Find a show</button>
+        </div>
+        <div class="mp-box">
           <h3>Create a room</h3>
           <p class="muted">You'll be the host: you pick the rounds and start the show.</p>
           <button id="btn-mp-create" class="btn big primary">Create room</button>
@@ -278,6 +286,9 @@
           <div id="lobby-code" class="room-code">----</div>
         </div>
         <p id="lobby-share" class="lobby-share"></p>
+        <div class="lobby-invite">
+          <button id="btn-invite" class="btn small">&#128279; Copy invite link</button>
+        </div>
       </div>
       <h3>Players <span id="lobby-count" class="muted"></span></h3>
       <ul id="lobby-players" class="lobby-players"></ul>
@@ -287,6 +298,10 @@
         <span id="lobby-settings-note" class="muted"></span>
       </div>
       <p id="lobby-status" class="lobby-status"></p>
+      <div class="lobby-chat">
+        <ul id="chat-log" class="chat-log" aria-live="polite"></ul>
+        <div id="chat-buttons" class="chat-buttons"></div>
+      </div>
       <div class="row">
         <button id="btn-lobby-start" class="btn big primary">Start show</button>
         <button id="btn-lobby-leave" class="btn danger">Leave room</button>
@@ -384,6 +399,7 @@
     </div>
   </div>
   <div id="emote-bar" class="emote-bar hidden" aria-label="Emotes"></div>
+  <div id="qc-menu" class="qc-menu hidden" aria-label="Quick chat"></div>
   <div id="wipe"></div>
   <div id="error" class="hidden"></div>
 </div>

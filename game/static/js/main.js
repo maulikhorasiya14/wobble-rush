@@ -2,7 +2,7 @@
 import { api } from "./api.js";
 import { Input } from "./input.js";
 import { TouchControls } from "./touch.js";
-import { Multiplayer } from "./mp.js";
+import { Multiplayer, QUICK_CHAT } from "./mp.js";
 import { music } from "./music.js";
 import { ambience, at, setMusicVolume, setVolume, sfx, voicePitch } from "./sfx.js";
 import { Renderer, drawBlob, setProgressBarInset, VIEW_H } from "./render.js";
@@ -89,7 +89,7 @@ async function boot() {
   }
   app.progress = new ProgressUI({
     app, api, showScreen, drawPreview, sfx, showError, showInfo, celebrate: () => celebrate(true),
-    sendEmote, onProfile: refreshMenu,
+    sendEmote, onProfile: refreshMenu, toggleChat: () => toggleQuickChat(),
   });
   buildMenu();
   // Phones held upright: ask for landscape. Tiny desktop windows: ask for room.
@@ -462,12 +462,30 @@ function sendEmote(id) {
   }
 }
 
+/** The quick-chat list during a round (T, or the chat button on touch screens). */
+function toggleQuickChat(open) {
+  const menu = $("qc-menu");
+  const show = open ?? menu.classList.contains("hidden");
+  if (show && !menu.childElementCount) {
+    Object.entries(QUICK_CHAT).forEach(([id, text], i) => {
+      const b = document.createElement("button");
+      b.innerHTML = `<kbd>${(i + 1) % 10}</kbd> `;
+      b.append(text);
+      b.addEventListener("click", (e) => { e.currentTarget.blur(); app.mp?.chat(id); toggleQuickChat(false); });
+      menu.append(b);
+    });
+  }
+  menu.classList.toggle("hidden", !show || !app.mp);
+}
+
 function updateEmoteBar() {
   const bar = $("emote-bar");
   if (!bar) return;
   const inPlay = (app.mode === "play" || app.mode === "tutorial") && !app.screen;
   bar.classList.toggle("hidden", !(EMOTE_SCREENS.has(app.screen) || (inPlay && touch.touchMode && app.mode !== "tutorial")));
   bar.classList.toggle("in-play", inPlay);
+  bar.classList.toggle("mp", !!app.mp);
+  if (!EMOTE_SCREENS.has(app.screen) && !inPlay) toggleQuickChat(false);
 }
 
 function makeBots(n, avoid = null) {
@@ -1436,6 +1454,17 @@ function onKey(code, e) {
     return;
   }
   if (e.repeat) return; // a held key never presses buttons on cards
+  // Quick chat (multiplayer): T opens the list, a number sends a line.
+  if (app.mp && code === "KeyT" && (app.mode === "play" || EMOTE_SCREENS.has(app.screen))) { toggleQuickChat(); return; }
+  if (!$("qc-menu").classList.contains("hidden")) {
+    const n = /^Digit(\d)$/.exec(code)?.[1];
+    if (n !== undefined) {
+      const id = Object.keys(QUICK_CHAT)[(Number(n) + 9) % 10];
+      if (id) app.mp?.chat(id);
+      toggleQuickChat(false);
+      return;
+    }
+  }
   const slot = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 }[code];
   if (slot !== undefined && app.mode !== "tutorial" && (app.mode === "play" || EMOTE_SCREENS.has(app.screen) || app.screen === "menu")) {
     sendEmote(app.progress.emoteSlots()[slot]);
@@ -1648,27 +1677,31 @@ function openMultiplayer(code = "") {
   if (code) $("mp-name").select();
 }
 
-async function enterRoom(code) {
+const ROOM_BUTTONS = ["btn-mp-join", "btn-mp-create", "btn-mp-quick", "btn-quick"];
+
+/** kind: "create", "join" (with ``code``) or "quick" (Quick Play). */
+async function enterRoom(kind, code = null) {
   if (app.joining) return;
   app.joining = true;
-  const btn = $(code ? "btn-mp-join" : "btn-mp-create");
-  const label = btn.textContent;
-  btn.textContent = code ? "Joining..." : "Creating...";
-  for (const id of ["btn-mp-join", "btn-mp-create"]) $(id).disabled = true;
+  const btn = $({ join: "btn-mp-join", create: "btn-mp-create", quick: app.screen === "mp" ? "btn-mp-quick" : "btn-quick" }[kind]);
+  const label = btn.innerHTML;
+  btn.textContent = { join: "Joining...", create: "Creating...", quick: "Finding a show..." }[kind];
+  for (const id of ROOM_BUTTONS) $(id).disabled = true;
   const mp = new Multiplayer(mpUi);
   try {
     // Join with the typed name straight away; saving it to the profile can finish meanwhile.
-    const name = $("mp-name").value.trim().slice(0, 16);
-    if (name && name !== app.profile.name) saveProfile({ name });
-    await mp.enter(code, { rounds: chosenRounds(), bots: 12 }, name || app.profile.name);
+    const typed = app.screen === "mp" ? $("mp-name").value.trim().slice(0, 16) : "";
+    if (typed && typed !== app.profile.name) saveProfile({ name: typed });
+    await mp.enter(kind, code, { rounds: chosenRounds(), bots: 12 }, typed || app.profile.name);
   } catch (err) {
     mp.leave();
-    showError(code ? `Couldn't join: ${err.message}` : `Couldn't create a room: ${err.message}`);
+    const what = { join: "Couldn't join", create: "Couldn't create a room", quick: "Couldn't find a show" }[kind];
+    showError(`${what}: ${err.message}`);
     return;
   } finally {
     app.joining = false;
-    btn.textContent = label;
-    for (const id of ["btn-mp-join", "btn-mp-create"]) $(id).disabled = false;
+    btn.innerHTML = label;
+    for (const id of ROOM_BUTTONS) $(id).disabled = false;
   }
   hideToast();
   app.mp = mp;
@@ -1679,11 +1712,18 @@ async function enterRoom(code) {
 function joinRoom(code) {
   code = code.replace(/\s+/g, "").toUpperCase();
   if (!/^[A-Z]{4}$/.test(code)) { showError("Room codes are 4 letters."); return; }
-  enterRoom(code);
+  enterRoom("join", code);
 }
 
 const mpUi = {
-  app, input,
+  app, input, api,
+  onKicked(message) {
+    showError(message || "The host removed you from the room.");
+    backToMenu();
+  },
+  feed(who, text) {
+    if (app.mode === "play") addFeed({ ...who, isHuman: true }, `: ${text}`, "chat");
+  },
   get data() { return app.data; },
   renderer: () => renderer,
   startAttract: () => startAttract(true),
@@ -1697,7 +1737,19 @@ const mpUi = {
 };
 
 on("btn-mp", () => openMultiplayer());
-on("btn-mp-create", () => enterRoom(null));
+on("btn-mp-create", () => enterRoom("create"));
+on("btn-mp-quick", () => enterRoom("quick"));
+on("btn-quick", () => enterRoom("quick"));
+on("btn-invite", async () => {
+  const link = app.mp?.inviteLink();
+  if (!link) return;
+  try {
+    if (navigator.share && touch.touchMode) await navigator.share({ title: "Wobble Rush", text: "Join my Wobble Rush room!", url: link });
+    else { await navigator.clipboard.writeText(link); showInfo("Invite link copied: send it to your friends."); }
+  } catch {
+    prompt("Copy this invite link:", link);   // no clipboard access (http, or blocked)
+  }
+});
 on("btn-mp-join", () => joinRoom($("mp-code").value));
 $("mp-name").addEventListener("keydown", (e) => { if (e.key === "Enter") $("mp-name").blur(); });
 $("mp-code").addEventListener("keydown", (e) => { if (e.key === "Enter") joinRoom($("mp-code").value); });

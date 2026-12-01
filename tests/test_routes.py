@@ -204,3 +204,20 @@ def test_round_bests_are_saved_straight_away(client, clock):
     assert play_round(client, clock, show, 0, t, True).get_json()["records"] == []
     assert client.post("/api/round", json={"show_id": "nope", "index": 0, "time": 1, "qualified": True}).status_code == 400
     assert client.post("/api/round", json={"show_id": show["show_id"], "index": 9, "time": 1, "qualified": True}).status_code == 400
+
+
+def test_security_headers(client):
+    res = client.get("/")
+    assert res.headers["X-Content-Type-Options"] == "nosniff"
+    csp = res.headers["Content-Security-Policy"]
+    assert "script-src 'self'" in csp and "frame-ancestors *" in csp, "game portals may embed the game"
+    assert "X-Frame-Options" not in res.headers
+
+
+def test_behind_a_proxy_cookies_are_secure(tmp_path, clock):
+    from game import create_app
+    app = create_app({"TESTING": True, "SAVE_PATH": str(tmp_path / "s.json"), "DATABASE": str(tmp_path / "w.db"),
+                      "BEHIND_PROXY": True, "CLOCK": clock, "SERVER_SIM": False})
+    res = app.test_client().get("/", headers={"X-Forwarded-Proto": "https", "X-Forwarded-For": "203.0.113.9"})
+    assert "Secure" in res.headers["Set-Cookie"]
+    assert res.headers["Strict-Transport-Security"].startswith("max-age=")

@@ -1,0 +1,28 @@
+# One Wobble Rush game process per port:
+#   sudo cp deploy/wobble@.service /etc/systemd/system/
+#   sudo systemctl enable --now wobble@8001 wobble@8002
+# Settings live in /etc/wobble-rush.env (see DEPLOY.md).
+[Unit]
+Description=Wobble Rush game server (port %i)
+After=network-online.target redis-server.service
+Wants=network-online.target
+
+[Service]
+User=wobble
+Group=wobble
+WorkingDirectory=/opt/wobble-rush
+EnvironmentFile=/etc/wobble-rush.env
+Environment=WOBBLE_BIND=127.0.0.1:%i
+ExecStart=/opt/wobble-rush/.venv/bin/gunicorn -c gunicorn.conf.py wsgi:app
+Restart=always
+RestartSec=2
+# Players in a room on a process that restarts reconnect to it (the room is
+# lost, the profile isn't). Give rooms time to finish on a planned restart:
+KillSignal=SIGTERM
+TimeoutStopSec=25
+NoNewPrivileges=true
+ProtectSystem=full
+ReadWritePaths=/opt/wobble-rush/data
+
+[Install]
+WantedBy=multi-user.target

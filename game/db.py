@@ -91,8 +91,18 @@ class Database:
         if path == ":memory:":  # tests: one shared connection
             self._memory = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
             self._memory_lock = threading.RLock()
-        with self._conn() as c:
-            c.executescript(SCHEMA)
+        # Several server processes may start at once on a new file: setting up
+        # the schema and WAL mode needs a moment alone with it, so retry.
+        for attempt in range(50):
+            try:
+                with self._conn() as c:
+                    c.executescript(SCHEMA)
+                break
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc) or attempt == 49:
+                    raise
+                self._local.conn = None
+                time.sleep(0.1 + 0.05 * attempt)
 
     # ------------------------------------------------------------ plumbing
 
@@ -105,6 +115,7 @@ class Database:
         c = getattr(self._local, "conn", None)
         if c is None:
             c = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+            c.execute("PRAGMA busy_timeout=10000")
             c.execute("PRAGMA journal_mode=WAL")
             c.execute("PRAGMA synchronous=NORMAL")
             c.execute("PRAGMA foreign_keys=ON")

@@ -9,8 +9,19 @@ import { World } from "./world.js";
 const STEP = 1 / 120;
 const $ = (id) => document.getElementById(id);
 
+/** Preset quick-chat lines (ids match QUICK_CHAT in game/multiplayer.py). */
+export const QUICK_CHAT = {
+  hi: "Hi!", gl: "Good luck!", gg: "GG!", nice: "Nice one!", oops: "Oops!",
+  wait: "Wait for me!", ready: "Ready!", again: "One more?", thanks: "Thanks!", wow: "Wow!",
+};
+
 /** Something that went wrong that retrying won't fix (wrong code, room full...). */
-class RoomError extends Error {}
+class RoomError extends Error {
+  constructor(message, retry = false) {
+    super(message);
+    this.retry = retry;   // Quick Play: that room just filled, try another
+  }
+}
 
 export class Multiplayer {
   /** @param ui helpers and shared state from main.js */
@@ -30,6 +41,8 @@ export class Multiplayer {
     this.outEvents = [];
     this.spectate = null;
     this.timers = [];
+    this.muted = new Set();  // player ids whose chat and emotes we don't show
+    this.roomCode = null;    // the code in our socket URL (the proxy routes rooms by it)
     // Heartbeat so the server notices if this browser silently drops off.
     // It also says how smoothly this browser runs, so the server can pick the
     // best device to run a round when it can't run it itself.
@@ -39,10 +52,16 @@ export class Multiplayer {
 
   // ------------------------------------------------------------ connection
 
-  connect() {
+  /** The socket URL for a room: the code lets a proxy send everyone in it to the same server. */
+  wsPath(code = this.roomCode) {
+    return code ? `/ws?room=${encodeURIComponent(code)}` : "/ws";
+  }
+
+  connect(code = this.roomCode) {
+    this.roomCode = code;
     return new Promise((resolve, reject) => {
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
-      const ws = new WebSocket(`${proto}//${location.host}/ws`);
+      const ws = new WebSocket(`${proto}//${location.host}${this.wsPath(code)}`);
       this.ws = ws;
       let open = false;
       const timer = setTimeout(() => { reject(new Error("the game server didn't answer")); ws.close(); }, 10000);
@@ -68,24 +87,30 @@ export class Multiplayer {
     });
   }
 
-  /** Create (code = null) or join a room. Resolves once we're in; retries a dropped connection once. */
-  async enter(code, settings = {}, name = null) {
+  /**
+   * Get into a room: kind "create" (a new private room), "join" (by code) or
+   * "quick" (Quick Play: matched into a public room). Resolves once we're in;
+   * retries a dropped connection, and another room if a Quick Play room filled up.
+   */
+  async enter(kind, code, settings = {}, name = null) {
     let lastErr;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        await this.connect();
-        await this._hello(code, settings, name);
+        if (kind === "create") code = (await this.ui.api.newRoom()).code;
+        else if (kind === "quick") code = (await this.ui.api.quickplay()).code;
+        await this.connect(code);
+        await this._hello(kind, code, settings, name);
         return;
       } catch (err) {
         lastErr = err;
         this._dropSocket();
-        if (err instanceof RoomError) break;
+        if (err instanceof RoomError && !err.retry) break;
       }
     }
     throw lastErr;
   }
 
-  _hello(code, settings, name) {
+  _hello(kind, code, settings, name) {
     const p = { ...this.ui.app.profile, name: name || this.ui.app.profile.name };
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -95,8 +120,9 @@ export class Multiplayer {
         resolve: () => { clearTimeout(timer); resolve(); },
         reject: (err) => { clearTimeout(timer); reject(err); },
       };
-      if (code) this.send({ t: "join", code, name: p.name, color: p.color });
-      else this.send({ t: "create", name: p.name, color: p.color, ...settings });
+      if (kind === "join") this.send({ t: "join", code, name: p.name, color: p.color });
+      else if (kind === "quick") this.send({ t: "quick", code, name: p.name, color: p.color });
+      else this.send({ t: "create", code, name: p.name, color: p.color, ...settings });
     });
   }
 
@@ -167,8 +193,14 @@ export class Multiplayer {
         this.secret = msg.secret;
         break; // the room's details follow straight away
       case "error":
-        if (this.waiting) { this.waiting.reject(new RoomError(msg.message)); this.waiting = null; }
+        if (this.waiting) { this.waiting.reject(new RoomError(msg.message, !!msg.retry)); this.waiting = null; }
         else this.ui.showError(msg.message);
+        break;
+      case "kicked":
+        this.ui.onKicked(msg.message);
+        break;
+      case "chat":
+        this._onChat(msg);
         break;
       case "notice":
         this.ui.showInfo(msg.message);
@@ -226,9 +258,12 @@ export class Multiplayer {
   renderLobby() {
     const room = this.room;
     if (!room) return;
-    const host = this.isRoomHost;
+    const host = this.isRoomHost && !room.public;
     $("lobby-code").textContent = room.code;
-    $("lobby-share").textContent = `Share this code: friends press Multiplayer, type ${room.code} and press Join.`;
+    $("screen-lobby").classList.toggle("public", !!room.public);
+    $("lobby-share").textContent = room.public
+      ? "Quick Play: people are matched in for the next show. Friends can still join with the code."
+      : `Share this code: friends press Friends, type ${room.code} and press Join.`;
     $("lobby-count").textContent = `${room.players.length}/${room.max}`;
     const list = $("lobby-players");
     list.innerHTML = "";
@@ -239,8 +274,29 @@ export class Multiplayer {
       const name = document.createElement("span");
       name.textContent = p.name;
       li.append(name);
-      if (p.id === room.host) li.append(tag("Host", "host"));
+      if (p.id === room.host && !room.public) li.append(tag("Host", "host"));
       if (p.id === this.me) li.append(tag("You", "you"));
+      if (p.id !== this.me) {
+        const mute = document.createElement("button");
+        mute.className = `mini ${this.muted.has(p.id) ? "on" : ""}`;
+        mute.title = this.muted.has(p.id) ? `Show ${p.name}'s chat and emotes again` : `Hide ${p.name}'s chat and emotes`;
+        mute.textContent = this.muted.has(p.id) ? "\u{1F507}" : "\u{1F508}";
+        mute.addEventListener("click", () => {
+          if (this.muted.has(p.id)) this.muted.delete(p.id); else this.muted.add(p.id);
+          this.renderLobby();
+        });
+        li.append(mute);
+        if (host) {
+          const kick = document.createElement("button");
+          kick.className = "mini danger";
+          kick.title = `Remove ${p.name} from the room`;
+          kick.textContent = "\u2715";
+          kick.addEventListener("click", () => {
+            if (confirm(`Remove ${p.name} from this room? They won't be able to rejoin it.`)) this.send({ t: "kick", id: p.id });
+          });
+          li.append(kick);
+        }
+      }
       list.append(li);
     }
     const data = this.ui.app.data.multiplayer;
@@ -249,14 +305,27 @@ export class Multiplayer {
     segmented($("lobby-bots"), data.bot_options, room.bots, (n) => (n ? `Fill to ${n}` : "Off"), host,
       (n) => this.send({ t: "settings", bots: n }));
     $("lobby-settings-note").textContent = host ? "" : "Only the host can change these.";
+    this._renderChatButtons();
 
     const people = room.players.length;
     const total = people + Math.max(0, room.bots - people);
     const need = room.rounds + 1;
     const hostName = room.players.find((p) => p.id === room.host)?.name || "the host";
     let status, ok = false;
+    clearInterval(this.lobbyTimer);
     if (room.phase !== "lobby") {
       status = "A show is in progress. You'll watch it, then join the next one.";
+    } else if (room.public) {
+      ok = true;
+      const until = performance.now() + (room.starts_in ?? 0) * 1000;
+      const tick = () => {
+        const left = Math.max(0, Math.ceil((until - performance.now()) / 1000));
+        $("lobby-status").textContent = `${people} ${people === 1 ? "player" : "players"} here · the show starts in ${left}s`
+          + (people < room.max ? " · bots fill any empty spots" : "");
+      };
+      this.lobbyTimer = setInterval(tick, 250);
+      status = null;
+      tick();
     } else if (total < need) {
       status = `A ${room.rounds}-round show needs at least ${need} players (${total} so far). `
         + (host ? "Wait for friends, turn on bots or pick fewer rounds." : `Waiting for more players or for ${hostName} to change the settings...`);
@@ -267,11 +336,57 @@ export class Multiplayer {
       if (!host) status += ` · waiting for ${hostName} to start`;
     }
     const st = $("lobby-status");
-    st.textContent = status;
+    if (status !== null) st.textContent = status;
     st.classList.toggle("ready", ok);
     const start = $("btn-lobby-start");
     start.classList.toggle("hidden", !host);
     start.disabled = !ok || room.phase !== "lobby";
+  }
+
+  /** The invite link for this room (the ?room= link opens the game ready to join). */
+  inviteLink() {
+    return `${location.origin}${location.pathname}?room=${this.room?.code || this.code}`;
+  }
+
+  // ------------------------------------------------------------ quick chat
+
+  chat(id) {
+    if (!QUICK_CHAT[id]) return;
+    const now = performance.now();
+    if (now - (this.chatAt || 0) < 700) return;
+    this.chatAt = now;
+    this.send({ t: "chat", id });
+  }
+
+  _renderChatButtons() {
+    const box = $("chat-buttons");
+    if (box.childElementCount) return;
+    for (const [id, text] of Object.entries(QUICK_CHAT)) {
+      const b = document.createElement("button");
+      b.className = "chip";
+      b.textContent = this.ui.t ? this.ui.t(`chat.${id}`, text) : text;
+      b.addEventListener("click", (e) => { e.currentTarget.blur(); this.chat(id); });
+      box.append(b);
+    }
+  }
+
+  _onChat(msg) {
+    if (this.muted.has(msg.from)) return;
+    const who = this.room?.players.find((p) => p.id === msg.from)
+      || this.round?.roster.find((p) => p.id === msg.from);
+    const text = this.ui.t ? this.ui.t(`chat.${msg.id}`, QUICK_CHAT[msg.id]) : QUICK_CHAT[msg.id];
+    if (!who || !text) return;
+    const log = $("chat-log");
+    const li = document.createElement("li");
+    const b = document.createElement("b");
+    b.textContent = `${who.name}: `;
+    b.style.color = who.color;
+    li.append(b, text);
+    log.append(li);
+    while (log.childElementCount > 6) log.firstChild.remove();
+    log.scrollTop = log.scrollHeight;
+    // During a round: in the event feed too.
+    this.ui.feed?.(who, text);
   }
 
   start() {
@@ -341,7 +456,7 @@ export class Multiplayer {
     this.worker.postMessage({
       t: "start", level: lvl, physics: this.ui.data.physics, roster: msg.roster,
       qualify: msg.qualify, countdown: msg.intro + 3, index: msg.index, seed: msg.seed,
-      cred: { id: this.me, secret: this.secret },
+      cred: { id: this.me, secret: this.secret, url: this.wsPath() },
     });
   }
 
@@ -554,6 +669,7 @@ export class Multiplayer {
 
   _onEmote(msg) {
     const { app } = this.ui;
+    if (this.muted.has(msg.from)) return;
     const w = this.world;
     const b = w?.bodies.find((q) => q.id === msg.from);
     if (b && app.world === w && !b.hidden) {

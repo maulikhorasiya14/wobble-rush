@@ -251,6 +251,35 @@ def emotes():
     return jsonify(profile)
 
 
+# ------------------------------------------------------------------ multiplayer rooms
+
+_room_limit = RateLimiter(rate=1 / 3, burst=6)
+
+
+def _lobby():
+    return current_app.extensions["wobble_lobby"]
+
+
+@bp.post("/api/rooms/new")
+def new_room():
+    """Reserve a code for a new private room. The browser then opens
+    /ws?room=CODE, so a proxy in front of several server processes can send
+    everyone in the room to the same one."""
+    if not _room_limit.allow(_pid()):
+        return _error("Slow down a little.", 429)
+    return jsonify({"code": _lobby().new_code()})
+
+
+@bp.post("/api/quickplay")
+def quickplay():
+    """Quick Play: the open public room to join (fullest first), or a new one."""
+    if not _room_limit.allow(_pid()):
+        return _error("Slow down a little.", 429)
+    lobby = _lobby()
+    code = lobby.find_public()
+    return jsonify({"code": code or lobby.new_code(), "new": code is None})
+
+
 # ------------------------------------------------------------------ account
 
 @bp.post("/api/account/code")

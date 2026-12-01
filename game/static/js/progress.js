@@ -274,5 +274,13 @@ export class ProgressUI {
       b.addEventListener("click", (e) => { e.currentTarget.blur(); this.ui.sendEmote(id); });
       bar.append(b);
     });
+    if (this.ui.toggleChat) {
+      const chat = document.createElement("button");
+      chat.className = "chat-toggle";
+      chat.title = "Quick chat (T)";
+      chat.textContent = "\u{1F4AC}";
+      chat.addEventListener("click", (e) => { e.currentTarget.blur(); this.ui.toggleChat(); });
+      bar.append(chat);
+    }
   }
 }
