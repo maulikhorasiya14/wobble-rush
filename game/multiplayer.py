@@ -209,6 +209,7 @@ class Lobby:
     def __init__(self, rng: random.Random | None = None, timers: bool = True, db=None, sims=None, directory=None):
         self.db = db              # game.db.Database: where players' progress is saved
         self.directory = directory or LocalDirectory()  # room codes and public rooms, across processes
+        self.analytics = None     # game.analytics.Analytics (optional)
         self.chat_limit = RateLimiter(rate=CHAT_RATE, burst=CHAT_BURST)
         self.sims = sims          # simhost.SimPool: runs rounds on the server (None: in a browser)
         self.rooms: dict[str, Room] = {}
@@ -313,6 +314,8 @@ class Lobby:
             if conn.dropped_at is None:
                 conn.dropped_at = time.monotonic()
                 conn.close()
+                if self.analytics:
+                    self.analytics.server_event("mp_disconnect", {"reason": "dropped"}, conn.player_id)
 
     def _attach(self, conn: Conn, msg: dict) -> None:
         owner = self.players.get(msg.get("id")) if isinstance(msg.get("id"), str) else None
@@ -464,6 +467,8 @@ class Lobby:
         room.names = {p.id: {"name": p.name, "color": p.color} for p in people}
         room.index = 0
         room.trusted_show = True
+        if self.analytics:
+            self.analytics.server_event("room_start", {"people": len(people), "bots": n_bots, "public": room.public})
         self._start_round(room)
         self._publish(room)
 
@@ -953,6 +958,7 @@ def init_multiplayer(app) -> Lobby:
             sims = simhost.SimPool(app.config.get("SIM_LANES"))
     from .directory import make_directory
     lobby = Lobby(db=app.extensions["wobble_db"], sims=sims, directory=make_directory(app.config.get("REDIS_URL")))
+    lobby.analytics = app.extensions.get("wobble_analytics")
     app.extensions["wobble_lobby"] = lobby
     sock = Sock(app)
     sockets: dict[Conn, object] = {}

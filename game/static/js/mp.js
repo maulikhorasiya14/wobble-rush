@@ -97,7 +97,7 @@ export class Multiplayer {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         if (kind === "create") code = (await this.ui.api.newRoom()).code;
-        else if (kind === "quick") code = (await this.ui.api.quickplay()).code;
+        else if (kind === "quick") { code = (await this.ui.api.quickplay()).code; this.quickAt ??= performance.now(); }
         await this.connect(code);
         await this._hello(kind, code, settings, name);
         return;
@@ -406,6 +406,8 @@ export class Multiplayer {
     this._clearTimers();
     this.round = msg;
     const lvl = data.levels[msg.level];
+    if (this.playing) this.ui.track?.("round_start", { level: msg.level, mode: "mp", index: msg.index });
+    if (this.quickAt) { this.ui.track?.("mp_match", { seconds: Math.round((performance.now() - this.quickAt) / 1000), found: true, kind: "start" }); this.quickAt = null; }
     this.world = new World(lvl, data.physics, msg.roster, {
       qualify: msg.qualify, countdown: msg.intro + 3, localId: this.me, multiplayer: true, seed: msg.seed,
     });
@@ -588,6 +590,7 @@ export class Multiplayer {
     let good = false;
     if (mine) {
       good = mine.qualified;
+      this.ui.track?.("round_end", { level: r.level, mode: "mp", index: r.index, outcome: good ? "qualified" : "eliminated", time: mine.time });
       const t = this.ui.t;
       title.textContent = good ? (final ? t("result.crowned", "Crowned!") : t("result.qualified", "Qualified!")) : t("result.eliminated", "Eliminated!");
       $("result-detail").textContent = this.ui.resultDetail(lvl, mine, good, final, r.qualify);
@@ -621,6 +624,7 @@ export class Multiplayer {
     this._stopWorker();
     app.mode = "result";
     const lastRound = this.round;
+    if (msg.you?.played) this.ui.track?.("show_end", { mode: "mp", won: !!msg.you.won, reached: msg.you.reached, rounds: lastRound?.total });
     this.round = null;
     const you = msg.you || {};
     if (you.profile) {

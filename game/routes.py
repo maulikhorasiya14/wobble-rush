@@ -286,7 +286,37 @@ def quickplay():
         return _error("Slow down a little.", 429)
     lobby = _lobby()
     code = lobby.find_public()
+    current_app.extensions["wobble_analytics"].server_event("mp_match", {"found": code is not None, "kind": "quick"}, _pid())
     return jsonify({"code": code or lobby.new_code(), "new": code is None})
+
+
+# ------------------------------------------------------------------ analytics
+
+_event_limit = RateLimiter(rate=1 / 5, burst=10)   # a batch every few seconds is plenty
+
+
+@bp.post("/api/events")
+def events():
+    """A batch of anonymous analytics events (see game/analytics.py). Never fails loudly."""
+    data = request.get_json(silent=True, force=True) or {}
+    if not _event_limit.allow(_pid() or request.remote_addr or "?"):
+        return jsonify({"ok": False}), 429
+    n = current_app.extensions["wobble_analytics"].record(_pid(), data.get("session"), data.get("events"))
+    return jsonify({"ok": True, "kept": n})
+
+
+@bp.get("/admin/stats")
+def admin_stats():
+    """The analytics dashboard (needs WOBBLE_ADMIN_TOKEN, as ?token= or an X-Admin-Token header)."""
+    import hmac
+    want = current_app.config.get("ADMIN_TOKEN")
+    got = request.args.get("token") or request.headers.get("X-Admin-Token") or ""
+    if not want or not hmac.compare_digest(str(want), got):
+        return _error("not found", 404)
+    stats = current_app.extensions["wobble_analytics"].stats(int(request.args.get("days", 14)))
+    if request.args.get("format") == "json":
+        return jsonify(stats)
+    return render_template("stats.html", s=stats)
 
 
 # ------------------------------------------------------------------ account

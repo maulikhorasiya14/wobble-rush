@@ -53,6 +53,9 @@ def create_app(config: dict | None = None) -> Flask:
     from . import identity
     from .db import Database
     app.extensions["wobble_db"] = Database(app.config["DATABASE"])
+    from .analytics import Analytics
+    app.extensions["wobble_analytics"] = Analytics(app.extensions["wobble_db"], clock=app.config.get("CLOCK") or __import__("time").time)
+    app.config.setdefault("ADMIN_TOKEN", os.environ.get("WOBBLE_ADMIN_TOKEN"))
     app.after_request(identity.set_cookie)
 
     from .routes import bp

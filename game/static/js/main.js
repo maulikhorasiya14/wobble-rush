@@ -9,6 +9,7 @@ import { Renderer, drawBlob, setProgressBarInset, VIEW_H } from "./render.js";
 import { CharacterPreview, Renderer3D, webglAvailable } from "./render3d.js";
 import { World } from "./world.js";
 import { ProgressUI } from "./progress.js";
+import { flush, startAnalytics, track } from "./analytics.js";
 import { applyI18n, currentLang, detectLang, LANGS, setLang, t } from "./i18n.js";
 
 const STEP = 1 / 120;
@@ -107,6 +108,12 @@ async function boot() {
     app, api, showScreen, drawPreview, sfx, showError, showInfo, celebrate: () => celebrate(true),
     sendEmote, onProfile: refreshMenu, toggleChat: () => toggleQuickChat(), t,
   });
+  const device = touch.touchMode ? "touch" : "desktop";
+  app.reportError = startAnalytics({ device, lang: currentLang(), graphics, returning: app.profile.stats.shows_played > 0 });
+  // Frame rate while playing, once a minute (to spot devices that struggle).
+  setInterval(() => {
+    if (app.mode === "play" && fpsAvg > 0) track("perf", { fps: Math.round(1 / fpsAvg), device, graphics });
+  }, 60000);
   buildMenu();
   // Phones held upright: ask for landscape. Tiny desktop windows: ask for room.
   const updateSmall = () => {
@@ -276,6 +283,7 @@ document.addEventListener("pointerlockchange", () => {
 let errorCount = 0, errorWindowStart = 0;
 function recoverFromError(err) {
   console.error("Wobble Rush recovered from an error:", err);
+  app.reportError?.(err?.message || err, "recovered", 0, err?.stack);
   const now = performance.now();
   if (now - errorWindowStart > 3000) { errorWindowStart = now; errorCount = 0; }
   errorCount++;
@@ -749,6 +757,7 @@ function beginRound() {
   if (app.world && app.world.level === lvl && app.world.status === "countdown") app.world.countdown = 3;
   else app.world = new World(lvl, app.data.physics, app.show.roster, { qualify: cfg.qualify, countdown: 3 });
   app.trace = { rows: [], next: 0, respawned: false };
+  track("round_start", { level: cfg.level, mode: "solo", index: app.show.round });
   renderer.cinematic?.("play");
   enterPlay("play", lvl, t("round.of", "Round {i} of {n}", { i: app.show.round + 1, n: app.show.plan.length }));
 }
@@ -1255,6 +1264,7 @@ function showRoundResult() {
   const cfg = app.show.plan[app.show.round];
   const lvl = w.level;
   app.show.results.push({ level: cfg.level, qualified: r.playerQualified, time: r.time, place: r.place });
+  track("round_end", { level: cfg.level, mode: "solo", index: app.show.round, outcome: r.playerQualified ? "qualified" : "eliminated", time: r.time });
   if (app.trace && w.human) {
     app.trace.rows.push(traceRow(r.time, w.human, app.trace.respawned));
     app.show.traces[app.show.round] = app.trace.rows;
@@ -1374,6 +1384,8 @@ async function finishShow() {
   }
   app.profile = res.profile;
   const reached = app.show.results.length;
+  track("show_end", { mode: "solo", won: res.won, reached, rounds: app.show.plan.length });
+  flush();
   const title = $("show-title");
   if (!res.won) sfx.showOver();
   if (res.won) {
@@ -1594,7 +1606,11 @@ function on(id, fn) {
 
 /** Leave a single-player show between rounds (round bests are already saved). */
 function quitShow() {
-  if (confirm("Quit this show? Personal best times from finished rounds are kept.")) backToMenu();
+  if (!confirm("Quit this show? Personal best times from finished rounds are kept.")) return;
+  const cfg = app.show?.plan[app.show.round];
+  if (cfg) track("round_quit", { level: cfg.level, mode: "solo", index: app.show.round, stage: app.mode });
+  flush();
+  backToMenu();
 }
 
 on("btn-play", startShowFlow);
@@ -1906,7 +1922,7 @@ function joinRoom(code) {
 }
 
 const mpUi = {
-  app, input, api, t, showPodium, podiumOf,
+  app, input, api, t, showPodium, podiumOf, track,
   onKicked(message) {
     showError(message || "The host removed you from the room.");
     backToMenu();
