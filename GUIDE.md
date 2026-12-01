@@ -30,6 +30,10 @@ To play with friends, press **Multiplayer** instead (see section 3b).
 | `W` `A` `S` `D` or arrow keys | Move (you can move diagonally)                         |
 | `Space`                      | Jump                                                     |
 | `Shift` or `E`               | Dive: a fast forward lunge. Works on the ground or in mid-air |
+| `Q` or left click            | Grab: hold next to someone in front of you to hold on (you both slow down); tap to shove them |
+| `Space` while held           | Wriggle: two jumps break free from someone holding you   |
+| `1` `2` `3` `4`              | Emotes (pick them in the Locker)                         |
+| `T` then a number            | Quick chat in multiplayer (preset lines)                 |
 | `Esc` or `P`                 | Pause (Resume / Quit to menu). On a round card: quit the show |
 | `Space` or `Enter`           | Confirm on round intro and result screens               |
 
@@ -122,7 +126,35 @@ best on that round. A **3-2-1-GO!** countdown starts the action.
 
 ---
 
+## 3a. Levels, the Locker and challenges
+
+Every round earns **XP**: for playing, qualifying, finishing in the top five of a
+race, surviving, and the crown. Reaching the final and your first crown of the day
+add a bonus. XP raises your **level** (up to 50), and levels unlock cosmetics:
+hats, body patterns, antenna tips, extras like glasses or a cape, victory poses
+and emotes. Wear them in the **Locker** (menu, under your name).
+
+**Challenges** (menu → Challenges): three daily and three weekly goals, such as
+"Qualify from 2 races" or "Reach 4 finals". Finishing one adds its XP at once;
+weekly challenges also give a cosmetic you can't get any other way.
+
+The server checks every round before it counts (see Fair play below), so XP and
+unlocks can't be faked.
+
+**Fair play.** The game checks that every move and result is possible: teleports,
+speed hacks, floating over gaps or impossible finish times are rejected. A round
+that fails the checks still plays out but earns nothing.
+
 ## 3b. Multiplayer: play with friends
+
+**Quick Play** (menu → QUICK PLAY): you're matched into an open public show with
+other players online. It starts within about 15 seconds, bots fill any empty
+spots, and when it ends the next one starts by itself. If you're knocked out
+early, **Find a new show** takes you straight into another.
+
+**Playing with friends** (menu → FRIENDS): create a room and share its 4-letter
+code or the **invite link**. The host picks the rounds and can remove players.
+Anyone can mute a player's chat and emotes from the player list.
 
 Up to **20 people** can play the same show.
 
@@ -395,7 +427,10 @@ too.
 
 ## 7. Score and personal bests
 
-Your progress is saved **on your computer** in `data/save.json`.
+Your progress is saved **on the game server**, linked to your browser. To carry it
+to another device, open Settings → Account → **Get recovery code**, then type the
+code on the other device (Settings → Account → Use a code). Games saved by older
+versions in `data/save.json` are brought over automatically.
 
 **Score per show**
 

@@ -75,13 +75,34 @@ would drop everyone in a room; while editing the game, start it with
 
 ## Features
 
-- Pick a **3, 4 or 5-round** show; rounds are drawn at random from 28 rounds, each
+**Online and progression**
+- **Quick Play** matchmaking into public shows (bots fill in after ~15 s), private
+  rooms with invite links, kick, mute and quick chat
+- Multiplayer rounds **run on the server** (the game's own JavaScript in an embedded
+  V8 engine), so no player's device has to keep up for everyone
+- **Fair play**: every movement report and single-player result is checked on the
+  server (speed, teleports, floating, finish times, real time); only checked rounds
+  earn anything
+- **XP and 50 levels**, 45 original cosmetics (hats, patterns, antenna tips,
+  accessories, victory poses, emotes), a Locker, daily and weekly challenges,
+  a podium and a shareable "I won the crown" card
+- **Grab and shove**, and courses with height: stairs, ledges you pull yourself onto,
+  towers, sky bridges and drops
+- Progress in a database (SQLite) tied to the browser, with **recovery codes** to
+  move to another device
+- **Accessibility**: rebindable keys, reduced motion, larger text, team shapes as
+  well as colours; **English, Hindi, Brazilian Portuguese and Indonesian**
+- Installable as an app (manifest + service worker) and link previews when shared
+- Anonymous **analytics and crash reports** with an admin dashboard (`/admin/stats`)
+
+**The game**
+- Pick a **3, 4 or 5-round** show; rounds are drawn at random from 30 rounds, each
   tagged with where it can appear (opener, middle, final)
 - 7 themed worlds, each with its own 3D scenery: tropical islands, snowy peaks,
   candy land, high above the clouds, out at sea, a futuristic city and a neon arena
   (floors sit on floating islands or glowing frames; mountains, skylines and neon
   hills on the horizon)
-- 13 long races (9,000–10,500 px, 10–12 sections each, from a library of 48 section
+- 15 long races (9,000–10,500 px, 10–12 sections each, from a library of 48 section
   types in `game/courses.py`; every race has its own signature sections, no section
   type appears in more than three races, and the finish stays hidden in the distance
   until you get close). Obstacles include rotating hammers, vanishing platforms, bumper
@@ -187,10 +208,20 @@ wobble-rush/
 | POST   | `/api/show`             | Start a random show `{rounds: 3/4/5}`, returns `show_id` and its rounds |
 | POST   | `/api/round`            | Save a finished round's personal best right away `{show_id, index, time, qualified}` |
 | POST   | `/api/results`          | Submit a finished show `{show_id, rounds: [...]}`, get score and new records |
-| WS     | `/ws`                   | Multiplayer messages (see `game/multiplayer.py`) |
+| POST   | `/api/equip`, `/api/emotes` | Wear a cosmetic / choose the emotes on keys 1-4 |
+| POST   | `/api/account/code`, `/api/account/restore` | Get or use a recovery code (move progress to another device) |
+| POST   | `/api/rooms/new`, `/api/quickplay` | Reserve a private room code / find a Quick Play room |
+| POST   | `/api/events`           | Anonymous analytics events (batched)           |
+| GET    | `/admin/stats`          | Analytics dashboard (`WOBBLE_ADMIN_TOKEN`)      |
+| WS     | `/ws?room=CODE`                   | Multiplayer messages (see `game/multiplayer.py`) |
 
-Requests from the computer running the server use `data/save.json`. Friends on the
-network each get their own save file in `data/guests/` (picked by a cookie).
+Each browser is a player in the database (`data/wobble.db`), picked by an HttpOnly cookie.
+Old `data/save.json` and guest saves are imported once.
+
+## Running a public server
+
+See **[DEPLOY.md](DEPLOY.md)**: gunicorn behind nginx (HTTPS and secure WebSockets),
+Redis so several game processes can share rooms, systemd units and Docker.
 
 ## Tests
 
