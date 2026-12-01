@@ -213,5 +213,12 @@
  "locker.tab.tip": "Antena",
  "locker.tab.accessory": "Aksesori",
  "locker.tab.pose": "Kemenangan",
- "locker.tab.emote": "Emote"
+ "locker.tab.emote": "Emote",
+ "hud.section": "Bagian {i} dari {n} · {name}",
+ "common.bot": "pemain komputer",
+ "hud.newShow": "Cari show baru",
+ "show.share": "Bagikan kartu kemenangan",
+ "share.title": "AKU MEREBUT MAHKOTA!",
+ "share.stats": "Level {level} · {crowns} mahkota",
+ "share.text": "Aku merebut mahkota di Wobble Rush!"
 }

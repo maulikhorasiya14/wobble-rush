@@ -36,6 +36,7 @@
       <span id="hud-round" class="hud-small"></span>
       <span id="hud-level" class="hud-big"></span>
       <span id="hud-place" class="hud-place hidden"></span>
+      <span id="hud-section" class="hud-section hidden"></span>
     </div>
     <div class="hud-counter">
       <div id="hud-status" class="counter-big"></div>
@@ -45,9 +46,9 @@
       <span id="hud-timer" class="hud-big">0.0</span>
       <span class="hud-small"><span data-i18n="hud.best">Best</span> <b id="hud-pb">--</b></span>
     </div>
-    <div id="hud-section" class="hud-section hidden"></div>
     <div id="hud-players" class="hud-players" title="Every player: raised = qualified, grey = knocked out, outlined = you"></div>
     <div id="feed" class="feed"></div>
+    <button id="btn-newshow" class="btn small hud-newshow hidden" data-i18n="hud.newShow">Find a new show</button>
     <div id="look-hint" class="hidden" data-i18n="hud.lookHint">Click the game to steer the camera with your mouse</div>
     <div id="hud-keys">WASD move · Mouse look 360° · Wheel zoom · SPACE jump · SHIFT dive · ESC pause</div>
   </div>
@@ -386,6 +387,7 @@
   <section id="screen-show" class="screen hidden showbg">
     <div class="card dialog">
       <canvas id="show-preview" width="140" height="140"></canvas>
+      <canvas id="show-podium" class="podium hidden" width="480" height="250" aria-label="The podium"></canvas>
       <h2 id="show-title"></h2>
       <p id="show-detail"></p>
       <div id="show-score-wrap" class="score">Score <span id="show-score">0</span>
@@ -396,6 +398,7 @@
       <ol id="show-standings" class="standings hidden"></ol>
       <div class="row">
         <button id="btn-again" class="btn big primary">Play again</button>
+        <button id="btn-share-win" class="btn hidden" data-i18n="show.share">Share victory card</button>
         <button class="btn" data-back data-i18n="common.mainMenu">Main menu</button>
       </div>
     </div>

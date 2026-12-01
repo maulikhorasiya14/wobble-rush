@@ -620,6 +620,7 @@ export class Multiplayer {
     this._clearTimers();
     this._stopWorker();
     app.mode = "result";
+    const lastRound = this.round;
     this.round = null;
     const you = msg.you || {};
     if (you.profile) {
@@ -644,6 +645,8 @@ export class Multiplayer {
       ? { color: winner.color, crown: true, look: winner.look || null, pose: winner.look?.pose || "wave_pose" }
       : { color: this.color || app.profile.color, crown: false, look: app.progress.look(), pose: null };
     app.progress.showGain($("show-xp"), you.xp);
+    this.ui.showPodium(this.ui.podiumOf(this.world, { length: lastRound?.total ?? 0 }, (lastRound?.index ?? -1) + 1));
+    $("btn-share-win").classList.toggle("hidden", !you.won);
     $("show-score-wrap").classList.toggle("hidden", !you.played);
     $("show-score").textContent = you.score ?? 0;
     this.ui.fillRecords(you.records || []);

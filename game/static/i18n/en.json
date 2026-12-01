@@ -213,5 +213,12 @@
  "locker.tab.tip": "Antenna",
  "locker.tab.accessory": "Extras",
  "locker.tab.pose": "Victory",
- "locker.tab.emote": "Emotes"
+ "locker.tab.emote": "Emotes",
+ "hud.section": "Section {i} of {n} · {name}",
+ "common.bot": "computer player",
+ "hud.newShow": "Find a new show",
+ "show.share": "Share victory card",
+ "share.title": "I WON THE CROWN!",
+ "share.stats": "Level {level} · {crowns} crowns",
+ "share.text": "I won the crown in Wobble Rush!"
 }

@@ -213,5 +213,12 @@
  "locker.tab.tip": "एंटेना",
  "locker.tab.accessory": "एक्स्ट्रा",
  "locker.tab.pose": "जीत पोज़",
- "locker.tab.emote": "इमोट"
+ "locker.tab.emote": "इमोट",
+ "hud.section": "सेक्शन {i} / {n} · {name}",
+ "common.bot": "कंप्यूटर खिलाड़ी",
+ "hud.newShow": "नया शो ढूँढें",
+ "show.share": "जीत कार्ड शेयर करें",
+ "share.title": "मैंने ताज जीता!",
+ "share.stats": "लेवल {level} · {crowns} ताज",
+ "share.text": "मैंने वॉबल रश में ताज जीता!"
 }

@@ -55,10 +55,12 @@ PALETTE_NAMES = {
 }
 PALETTE = list(PALETTE_NAMES)
 
+# Computer players get everyday-sounding player names (made up, not real people),
+# so a room topped up with bots still feels lively; menus mark them subtly.
 BOT_NAMES = [
-    "Wobbles", "Bonk", "Squish", "Pip", "Noodle", "Mochi", "Gumdrop",
-    "Zippy", "Blip", "Taffy", "Doodle", "Pogo", "Fizz", "Sprout", "Bubbles",
-    "Jelly", "Wiggle", "Puddle", "Sprinkle", "Boing",
+    "MochiMax", "PixelPip", "SunnyRae", "Kiko22", "BlueBean", "TaroToss", "LunaLoop", "ZedZoom",
+    "NovaK", "RemyRun", "JunoJumps", "Aria88", "MiloMoo", "PabloB", "SashaSkip", "KenjiDash",
+    "IvyHop", "TheoTumble", "NiaNoodle", "OmarOops",
 ]
 
 

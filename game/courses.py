@@ -1047,7 +1047,7 @@ CONVEYOR_CANYON = make(
     "islands, cross a vanishing glass floor and choose the right belt bridge.",
     theme(["#2f6fd6", "#cfe8ff"], "#2a4a7a", "#e6eef8", "#cbd9ea", "#4a5d7a", "#ff8c42", env="future"),
     [start, conveyor_lanes, belt_islands, conveyor_cross, (blink_bridge, {"rows": 5}), express_bridge,
-     belt_bridges, pinball_lane, belt_sprint, hammer_bridge, split_path, finish],
+     belt_bridges, pinball_lane, belt_sprint, hammer_bridge, (ledge_climb, {"title": "Crate climb"}), split_path, finish],
     bot_pace=0.78,
 )
 
@@ -1079,7 +1079,7 @@ HAMMER_HALL = make(
     "giant ones, balance beams, mystery doors and the hammer gauntlet.",
     theme(["#7f6bff", "#ffe6fb"], "#b47cff", "#efe6ff", "#e0d2ff", "#8a6cc9", "#ffd23f", env="candy"),
     [start, hammer_walk, hammer_islands, big_hammers, mystery_doors, beam_walk, bumpers, islands,
-     hammer_bridge, shifting_gates, (hammer_walk, {"n": 4, "amp": 215, "title": "Hammer gauntlet"}), finish],
+     hammer_bridge, shifting_gates, finish],
     bot_pace=0.75,
 )
 
@@ -1110,7 +1110,7 @@ TURNTABLE_TRAIL = make(
     "across the path and a bumper carousel turns between mystery doors.",
     theme(["#ff9ad5", "#fff1f8"], "#ff8fd0", "#ffe0f0", "#ffcce6", "#c4588f", "#5b8cff", env="candy"),
     [start, disc_hops, mystery_doors, twister_discs,
-     (bouncer_field, {"n": 3, "title": "Gumball bounce", "color": "#b47cff", "r": 46}), stones, popup_field,
+     (bouncer_field, {"n": 3, "title": "Gumball bounce", "color": "#b47cff", "r": 46}), stones,
      (disc_hops, {"n": 4, "title": "Big wheels"}), bumper_carousel, giant_sweeper, finish],
     bot_pace=0.85,
 )
@@ -1131,7 +1131,7 @@ NEON_NEXUS = make(
     "platforms, rotating hammers and a forest of spinners under a neon sunset.",
     theme(["#140b4a", "#ff6fd8"], "#2a0f5e", "#6a55e0", "#5843c4", "#2a1b6e", "#40d9ff", env="neon"),
     [start, bumper_carousel, (blink_bridge, {"title": "Flicker floor", "color": "#ff4fd8"}), pinball_lane,
-     (hammer_carousel, {"speed": 1.25}), (conveyor_cross, {"title": "Laser belts"}), blink_hops, popup_field,
+     (hammer_carousel, {"speed": 1.25}), (conveyor_cross, {"title": "Laser belts"}), (blink_hops, {"n": 3}), popup_field,
      bumper_islands, spinner_forest, (spin_bridge, {"title": "Laser bridge"}), finish],
     bot_pace=0.8,
 )
@@ -1155,7 +1155,7 @@ LAGOON_LEAP = make(
     [start, (bouncer_field, {"title": "Beach balls", "color": "#ffd23f"}), (belt_islands, {"title": "Currents"}),
      hammer_carousel, (bumpers, {"title": "Buoy maze"}), conveyor_lanes,
      (disc_hops, {"title": "Whirlpools"}), (log_hurdles, {"title": "Driftwood", "every": 1.9}),
-     (belt_sprint, {"title": "Riptide"}), express_bridge, split_path, finish],
+     (belt_sprint, {"title": "Riptide"}), express_bridge, (tower_hops, {"title": "Pier posts"}), split_path, finish],
     bot_pace=0.78,
 )
 
@@ -1166,7 +1166,7 @@ TIDAL_RUN = make(
     theme(["#3fb6ff", "#e8fbff"], "#0fa3c9", "#fff4d6", "#ffe6a8", "#e0b066", "#ff5757", env="water"),
     [start, (belt_sprint, {"title": "Surf belt"}), islands, (piston_plaza, {"title": "Wave pistons"}), stones,
      (bouncer_field, {"n": 3, "title": "Buoy bounce", "color": "#ff5757"}), zigzag, (bumpers, {"title": "Rock pools"}),
-     (wind_path, {"title": "Sea breeze"}), cannon_alley, split_path, finish],
+     (wind_path, {"title": "Sea breeze"}), cannon_alley, (stair_climb, {"title": "Sea wall"}), split_path, finish],
     bot_pace=0.82,
     # The water line starts at the back of the start area after `delay` seconds and
     # moves up the course at `speed` px/s.
@@ -1193,7 +1193,7 @@ STAIRWAY_SCRAMBLE = make(
     theme(["#7fb8ff", "#f4fbff"], "#9ad4ff", "#ffffff", "#e6f3ff", "#7d9bb8", "#ff5757", env="snow"),
     [start, (stair_climb, {"title": "Icy stairs"}), (sliders, {"n": 2}), ledge_climb, (snow_bridge, {"length": 700}),
      (sky_bridge, {"title": "Ridge bridge"}), tilt_platforms, drop_zone, (log_hurdles, {"title": "Snow logs", "length": 700}),
-     (spinner_field, {"title": "Snowflake spinners", "big": False}), finish],
+     (spinner_field, {"title": "Snowflake spinners", "big": False}), (mystery_doors, {"title": "Ice doors"}), finish],
     bot_pace=0.82,
 )
 
@@ -1205,7 +1205,7 @@ TOWER_TREK = make(
     [start, (popup_field, {"rows": 2}), tower_hops, (ledge_climb, {"title": "Skyline ledges"}),
      (blink_bridge, {"rows": 4, "title": "Glass walk"}), (sky_bridge, {"title": "Skybridge", "width": 150}),
      (stair_climb, {"title": "Neon stairs", "walk": 300}), (hammer_walk, {"n": 4, "title": "Rooftop hammers"}),
-     (twister_discs, {"title": "Spinning helipads"}),
+     (piston_corridor, {"pairs": 2, "title": "Vent pistons"}),
      (drop_zone, {"title": "Rooftop drop"}), finish],
     bot_pace=0.82,
 )

@@ -194,8 +194,10 @@ async function boot() {
       renderer.draw(app.world, followId(), app.paused ? 0 : app.drawDt, alpha);
       app.drawDt = 0;
     }
-    // The crown screen: your character holds its victory pose.
-    if (app.screen === "show" && app.showLook) {
+    // The crown screen: the podium (or your character holding its victory pose).
+    if (app.screen === "show" && app.podium?.length && preview) {
+      preview.drawPodium($("show-podium"), app.podium);
+    } else if (app.screen === "show" && app.showLook) {
       const L = app.showLook;
       drawPreview($("show-preview"), L.color, L.crown, L.look, L.pose);
     }
@@ -500,6 +502,66 @@ function teamLabels(level) {
   return (level.team_names || []).map((n, i) => `${TEAM_SYMBOLS[i]} ${n}`);
 }
 
+/**
+ * The top three of the show's last round (the final), for the podium:
+ * finishers in order, then whoever was still standing, then the last knocked out.
+ */
+function podiumOf(world, plan, reached) {
+  if (!world || reached < plan.length) return [];
+  const by = (id) => world.bodies.find((b) => b.id === id);
+  const order = [...(world.finishers || []).map(by)];
+  for (const b of world.bodies) if (!b.eliminated && !order.includes(b)) order.push(b);
+  for (const id of [...(world.eliminatedOrder || [])].reverse()) if (!order.includes(by(id))) order.push(by(id));
+  for (const b of world.bodies) if (!order.includes(b)) order.push(b);
+  return order.filter(Boolean).slice(0, 3).map((b) => ({ color: b.color, look: b.look || null, pose: b.look?.pose || "wave_pose", name: b.name }));
+}
+
+function showPodium(entries) {
+  app.podium = entries;
+  $("show-podium").classList.toggle("hidden", !entries.length || !preview);
+  $("show-preview").classList.toggle("hidden", !!entries.length && !!preview);
+}
+
+/** A shareable 1200x630 "I won the crown!" picture. */
+async function shareVictory() {
+  const c = document.createElement("canvas");
+  c.width = 1200; c.height = 630;
+  const g = c.getContext("2d");
+  const bg = g.createLinearGradient(0, 0, 1200, 630);
+  bg.addColorStop(0, "#6c3cff"); bg.addColorStop(1, "#ff4fa0");
+  g.fillStyle = bg; g.fillRect(0, 0, 1200, 630);
+  const pic = document.createElement("canvas");
+  pic.width = pic.height = 520;
+  drawPreview(pic, app.profile.color, true, app.progress.look(), app.profile.equipped?.pose || "wave_pose");
+  g.drawImage(pic, 700, 110, 480, 480);
+  g.fillStyle = "#ffd23f";
+  g.font = "700 70px Fredoka, sans-serif";
+  g.fillText(t("share.title", "I WON THE CROWN!"), 60, 220);
+  g.fillStyle = "#ffffff";
+  g.font = "600 46px Fredoka, sans-serif";
+  g.fillText(app.profile.name, 60, 300);
+  g.font = "500 34px Fredoka, sans-serif";
+  const lvl = app.profile.level?.level ?? 1;
+  g.fillText(t("share.stats", "Level {level} · {crowns} crowns", { level: lvl, crowns: app.profile.stats.wins }), 60, 360);
+  g.font = "700 54px Fredoka, sans-serif";
+  g.fillText("Wobble Rush", 60, 540);
+  g.font = "500 28px Fredoka, sans-serif";
+  g.fillText(location.host, 60, 585);
+  const blob = await new Promise((r) => c.toBlob(r, "image/png"));
+  const file = new File([blob], "wobble-rush-crown.png", { type: "image/png" });
+  try {
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: "Wobble Rush", text: t("share.text", "I won the crown in Wobble Rush!"), url: location.origin });
+      return;
+    }
+  } catch { /* fall through to a download */ }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
 function updateEmoteBar() {
   const bar = $("emote-bar");
   if (!bar) return;
@@ -652,9 +714,10 @@ function isMe(p) {
 /** Small gumdrop icon for player rows, the HUD and the feed. */
 function playerIcon(p, extra = "") {
   const el = document.createElement("span");
-  el.className = `pi ${extra} ${isMe(p) ? "you" : ""}`;
+  const bot = p.isHuman === false;
+  el.className = `pi ${extra} ${isMe(p) ? "you" : ""} ${bot ? "bot" : ""}`;
   el.style.setProperty("--c", p.color);
-  el.title = p.name;
+  el.title = bot ? `${p.name} (${t("common.bot", "computer player")})` : p.name;
   return el;
 }
 
@@ -794,7 +857,7 @@ function updateSection(w) {
   const i = spans.findIndex((s) => me.y >= s.y0 && me.y <= s.y1);
   if (i < 0 || i === app.lastSection) return;
   app.lastSection = i;
-  el.textContent = `Section ${i + 1} of ${spans.length} \u00b7 ${spans[i].name}`;
+  el.textContent = t("hud.section", "Section {i} of {n} · {name}", { i: i + 1, n: spans.length, name: spans[i].name });
   el.classList.remove("hidden");
   el.style.animation = "none";
   void el.offsetWidth;
@@ -841,6 +904,9 @@ function setStatus(w) {
     sub += ` · ${"\u2665".repeat(w.human.lives)}${w.human.lives ? "" : "last life"}`;
   }
   const watched = app.mp?.watching();
+  // Knocked out of a multiplayer show: you can stay and watch, or go straight to a new one.
+  const out = !!app.mp && !!app.mp.own()?.eliminated;
+  $("btn-newshow").classList.toggle("hidden", !out);
   if (watched) {
     sub += watched.id === app.mp.me
       ? " · \u2190 \u2192 to watch others"
@@ -1321,6 +1387,8 @@ async function finishShow() {
     $("show-detail").textContent = `You were eliminated in round ${reached} (${lvl.name}).`;
   }
   app.showLook = { color: app.profile.color, crown: res.won, look: app.progress.look(), pose: res.won ? app.profile.equipped?.pose : null };
+  showPodium(podiumOf(app.world, app.show.plan, reached));
+  $("btn-share-win").classList.toggle("hidden", !res.won);
   app.progress.showGain($("show-xp"), res.xp);
   $("show-score-wrap").classList.remove("hidden");
   $("show-standings").classList.add("hidden");
@@ -1432,6 +1500,7 @@ function backToMenu() {
   app.mpMenu = false;
   unlockMouse();
   $("look-hint").classList.add("hidden");
+  $("btn-newshow").classList.add("hidden");
   app.paused = false;
   app.show = null;
   app.onSpace = null;
@@ -1837,7 +1906,7 @@ function joinRoom(code) {
 }
 
 const mpUi = {
-  app, input, api, t,
+  app, input, api, t, showPodium, podiumOf,
   onKicked(message) {
     showError(message || "The host removed you from the room.");
     backToMenu();
@@ -1859,6 +1928,8 @@ const mpUi = {
 
 on("btn-mp", () => openMultiplayer());
 on("btn-mp-create", () => enterRoom("create"));
+on("btn-share-win", () => shareVictory());
+on("btn-newshow", () => { $("btn-newshow").classList.add("hidden"); backToMenu(); enterRoom("quick"); });
 on("btn-mp-quick", () => enterRoom("quick"));
 on("btn-quick", () => enterRoom("quick"));
 on("btn-invite", async () => {

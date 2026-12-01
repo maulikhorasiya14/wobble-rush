@@ -213,5 +213,12 @@
  "locker.tab.tip": "Antena",
  "locker.tab.accessory": "Extras",
  "locker.tab.pose": "Vitória",
- "locker.tab.emote": "Emotes"
+ "locker.tab.emote": "Emotes",
+ "hud.section": "Trecho {i} de {n} · {name}",
+ "common.bot": "jogador do computador",
+ "hud.newShow": "Procurar outro show",
+ "show.share": "Compartilhar cartão da vitória",
+ "share.title": "GANHEI A COROA!",
+ "share.stats": "Nível {level} · {crowns} coroas",
+ "share.text": "Ganhei a coroa no Wobble Rush!"
 }

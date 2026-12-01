@@ -2396,8 +2396,13 @@ export class Renderer3D {
     }
     this.orbitTarget.lerp(target, damp(12, dt));
     const base = { follow: 11, chase: 9, fit: 12 }[world.level.camera] ?? 11;
-    const dist = base * this.zoom;
-    const cp = Math.cos(this.camPitch), sp = Math.sin(this.camPitch);
+    // At the start of a race: higher and further back, to see the course and the
+    // pack, easing in to the usual view over the first seconds.
+    const startK = world.type === "race" && this.mode === "play"
+      ? clamp(1 - (world.status === "countdown" ? 0 : world.time) / 3, 0, 1) : 0;
+    const dist = base * this.zoom * (1 + 0.55 * ease(startK));
+    const pitch = this.camPitch + 0.22 * ease(startK);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
     const fx = Math.sin(this.camYaw), fz = -Math.cos(this.camYaw); // where the camera faces, on the ground
     const p = this.orbitTarget;
     const pivotY = p.y + 1.5;
@@ -2544,5 +2549,68 @@ export class CharacterPreview {
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, target.width, target.height);
     g.drawImage(this.canvas, 0, 0, target.width, target.height);
+  }
+
+  /**
+   * The podium: up to three characters on steps (1st in the middle, higher),
+   * each holding its victory pose. entries: [{color, look, pose}] in finishing order.
+   */
+  drawPodium(target, entries) {
+    const key = JSON.stringify(entries.map((e) => [e.color, e.look, e.pose]));
+    if (key !== this.podiumKey) {
+      if (this.podium) this.scene.remove(this.podium.group);
+      const group = new THREE.Group();
+      const chars = [];
+      const spots = [[0, 1.0], [-1.9, 0.6], [1.9, 0.3]];   // x and step height for 1st, 2nd, 3rd
+      const steps = [0xffd23f, 0xd6dbe6, 0xe0a36a];
+      entries.slice(0, 3).forEach((e, i) => {
+        const [x, h] = spots[i];
+        const step = new THREE.Mesh(new THREE.BoxGeometry(1.7, h, 1.4), new THREE.MeshStandardMaterial({ color: steps[i], roughness: 0.5 }));
+        step.position.set(x, h / 2 - 1.2, 0);
+        group.add(step);
+        const c = buildCharacter(this.A, e.color, "", false, e.look);
+        c.root.position.set(x, h - 1.2, 0);
+        c.root.scale.setScalar(i === 0 ? 0.95 : 0.8);
+        c.shadow.visible = false;
+        group.add(c.root);
+        chars.push({ c, pose: e.pose || "wave_pose", crown: i === 0 });
+      });
+      this.scene.add(group);
+      this.podium = { group, chars, t0: performance.now() / 1000 };
+      this.podiumKey = key;
+    }
+    if (this.char) this.char.root.visible = false;
+    this.podium.group.visible = true;
+    const t = performance.now() / 1000;
+    for (const { c, pose, crown } of this.podium.chars) {
+      this.body.crown = crown;
+      const keep = c.root.position.clone();
+      animateCharacter(c, this.body, keep.x / S, keep.z / S, keep.y / S, 1 / 60, t, { max_speed: 230, jump_speed: 380 });
+      c.root.position.copy(keep);
+      c.root.rotation.y = 0;   // face the camera (at -Z)
+      updateCosmetics(c, 1 / 60, t, 0);
+      poseCharacter(c, pose, t - this.podium.t0);
+    }
+    // Render at the podium canvas's own shape (not the square preview's).
+    const cam = this.camera;
+    const before = cam.position.clone();
+    this.gl.setSize(target.width, target.height, false);
+    cam.aspect = target.width / target.height;
+    cam.updateProjectionMatrix();
+    cam.position.set(0, 1.5, -9.8);
+    cam.lookAt(0, 0.5, 0);
+    this.gl.render(this.scene, cam);
+    const g = target.getContext("2d");
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, target.width, target.height);
+    g.drawImage(this.canvas, 0, 0, target.width, target.height);
+    // Back to the square preview (resizing clears the drawing, so copy it first).
+    this.gl.setSize(280, 280, false);
+    cam.aspect = 1;
+    cam.updateProjectionMatrix();
+    cam.position.copy(before);
+    cam.lookAt(0, 1.05, 0);
+    this.podium.group.visible = false;
+    if (this.char) this.char.root.visible = true;
   }
 }
