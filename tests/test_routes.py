@@ -1,6 +1,8 @@
 import json
 import os
 
+from .conftest import honest_trace, play_round
+
 
 def test_index_page(client):
     res = client.get("/")
@@ -42,38 +44,80 @@ def test_tutorial_marks_done(client):
     assert client.post("/api/profile/tutorial", json={"time": "x"}).status_code == 400
 
 
-def test_results_flow_and_reset(client):
-    rounds = [
-        {"level": "spin_sprint", "qualified": True, "time": 31.2, "place": 3},
-        {"level": "tile_panic", "qualified": False, "time": 12.0, "place": 6},
-    ]
-    res = client.post("/api/results", json={"rounds": rounds})
-    assert res.status_code == 200
-    body = res.get_json()
-    assert body["won"] is False and body["score"] > 0
+def race_time(level_id):
+    from game.levels import LEVELS
+    lvl = LEVELS[level_id]
+    return round((lvl["spawn"]["y"] - lvl["finish_y"]) / 230 + 1, 2) if lvl["type"] == "race" else 30.0
+
+
+def test_results_flow_and_reset(client, clock):
+    show = client.post("/api/show", json={"rounds": 3}).get_json()
+    first = show["rounds"][0]["level"]
+    res = play_round(client, clock, show, 0, race_time(first), True, place=3).get_json()
+    assert res["verified"] is True and res["records"]
+    second = show["rounds"][1]["level"]
+    assert play_round(client, clock, show, 1, 12.0, False).get_json()["verified"] is True
+    body = client.post("/api/results", json={"show_id": show["show_id"]}).get_json()
+    assert body["won"] is False and body["score"] > 0 and body["verified"] is True
     assert body["profile"]["stats"]["shows_played"] == 1
     assert client.get("/api/profile").get_json()["personal_best"]["best_score"] == body["score"]
-
-    assert client.post("/api/results", json={"rounds": "nope"}).status_code == 400
-
     reset = client.post("/api/profile/reset").get_json()
     assert reset["stats"]["shows_played"] == 0
+    assert second  # (the show went on to its second round)
 
 
-def test_random_show_and_results(client):
+def test_shows_are_checked_round_by_round(client, clock):
     assert client.post("/api/show", json={"rounds": 7}).status_code == 400
     show = client.post("/api/show", json={"rounds": 4}).get_json()
     assert len(show["rounds"]) == 4 and show["rounds"][-1]["qualify"] == 1
-    first = show["rounds"][0]["level"]
-    # A result that doesn't match the show is rejected.
-    bad = [{"level": "nope", "qualified": False, "time": 10, "place": None}]
-    assert client.post("/api/results", json={"show_id": show["show_id"], "rounds": bad}).status_code == 400
-    ok = [{"level": first, "qualified": False, "time": 90, "place": None}]
-    res = client.post("/api/results", json={"show_id": show["show_id"], "rounds": ok})
+    sid = show["show_id"]
+    # Not finished yet.
+    assert client.post("/api/results", json={"show_id": sid}).status_code == 400
+    # Rounds come in order.
+    assert play_round(client, clock, show, 1, 10, True).status_code == 400
+    assert play_round(client, clock, show, 0, 90, False).get_json()["verified"] is True
+    res = client.post("/api/results", json={"show_id": sid})
     assert res.status_code == 200 and res.get_json()["won"] is False
-    # Each show can only be submitted once.
-    assert client.post("/api/results", json={"show_id": show["show_id"], "rounds": ok}).status_code == 400
-    assert client.post("/api/results", json={"show_id": "made-up", "rounds": ok}).status_code == 400
+    # Each show can only be submitted once; nobody else's show can be used.
+    assert client.post("/api/results", json={"show_id": sid}).status_code == 400
+    assert client.post("/api/results", json={"show_id": "made-up"}).status_code == 400
+
+
+def test_impossible_rounds_earn_nothing(client, clock):
+    show = client.post("/api/show", json={"rounds": 3}).get_json()
+    first = show["rounds"][0]["level"]
+    # Finishing a race faster than anyone could.
+    res = play_round(client, clock, show, 0, 3.0, True, place=1).get_json()
+    assert res["verified"] is False and res["records"] == []
+    assert client.get("/api/profile").get_json()["personal_best"]["levels"] == {}
+    # The show goes on, but doesn't count.
+    play_round(client, clock, show, 1, 20.0, False)
+    body = client.post("/api/results", json={"show_id": show["show_id"]}).get_json()
+    assert body["verified"] is False and body["profile"]["stats"]["shows_played"] == 0
+    assert first
+
+
+def test_round_time_must_fit_real_time(client, clock):
+    show = client.post("/api/show", json={"rounds": 3}).get_json()
+    level = show["rounds"][0]["level"]
+    t = race_time(level)
+    clock.advance(10)   # only 10 real seconds pass for a much longer race
+    res = client.post("/api/round", json={"show_id": show["show_id"], "index": 0, "time": t, "qualified": True,
+                                          "place": 2, "trace": honest_trace(level, t, True)}).get_json()
+    assert res["verified"] is False
+
+
+def test_rounds_without_a_trace_are_not_verified(client, clock):
+    show = client.post("/api/show", json={"rounds": 3}).get_json()
+    clock.advance(200)
+    res = client.post("/api/round", json={"show_id": show["show_id"], "index": 0, "time": 100,
+                                          "qualified": True}).get_json()
+    assert res["verified"] is False
+
+
+def test_new_shows_are_rate_limited(client):
+    codes = [client.post("/api/show", json={"rounds": 3}).status_code for _ in range(12)]
+    assert codes[:8] == [200] * 8 and 429 in codes
 
 
 GUEST = {"REMOTE_ADDR": "192.168.1.7"}
@@ -149,12 +193,14 @@ def test_levels_include_multiplayer_options(client):
     assert mp["max_players"] == 20 and mp["round_options"] == [1, 2, 3, 4, 5]
 
 
-def test_round_bests_are_saved_straight_away(client):
+def test_round_bests_are_saved_straight_away(client, clock):
     show = client.post("/api/show", json={"rounds": 3}).get_json()
     level = show["rounds"][0]["level"]
-    res = client.post("/api/round", json={"show_id": show["show_id"], "index": 0, "time": 30.5, "qualified": True}).get_json()
-    assert res["records"] and res["profile"]["personal_best"]["levels"][level]["best_time"] == 30.5
-    # Quitting now still leaves the best on record.
-    assert client.get("/api/profile").get_json()["personal_best"]["levels"][level]["best_time"] == 30.5
+    t = race_time(level)
+    res = play_round(client, clock, show, 0, t, True, place=1).get_json()
+    assert res["records"] and res["profile"]["personal_best"]["levels"][level]["best_time"] == t
+    # Quitting now still leaves the best on record; a repeat is harmless.
+    assert client.get("/api/profile").get_json()["personal_best"]["levels"][level]["best_time"] == t
+    assert play_round(client, clock, show, 0, t, True).get_json()["records"] == []
     assert client.post("/api/round", json={"show_id": "nope", "index": 0, "time": 1, "qualified": True}).status_code == 400
     assert client.post("/api/round", json={"show_id": show["show_id"], "index": 9, "time": 1, "qualified": True}).status_code == 400

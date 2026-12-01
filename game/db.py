@@ -57,6 +57,16 @@ CREATE TABLE IF NOT EXISTS events (
     data      TEXT
 );
 CREATE INDEX IF NOT EXISTS events_kind_day ON events(kind, day);
+CREATE TABLE IF NOT EXISTS shows (
+    id        TEXT PRIMARY KEY,
+    player_id TEXT NOT NULL,
+    created   REAL NOT NULL,
+    last_at   REAL NOT NULL,          -- when the last round was recorded (or the show began)
+    plan      TEXT NOT NULL,
+    results   TEXT NOT NULL,          -- the rounds recorded so far, as checked by the server
+    done      INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS shows_player ON shows(player_id, created);
 CREATE INDEX IF NOT EXISTS events_player ON events(player, day);
 """
 
@@ -214,6 +224,37 @@ class Database:
             c.execute("INSERT INTO imports (source, player_id, at) VALUES (?, ?, ?)", (source, pid, time.time()))
             self._write(c, pid, storage.load(path))
         return True
+
+    # ------------------------------------------------------------ single-player shows
+
+    def create_show(self, pid: str, plan: list[dict], now: float | None = None) -> str:
+        sid = uuid.uuid4().hex
+        now = time.time() if now is None else now
+        with self.transaction() as c:
+            c.execute("INSERT INTO shows (id, player_id, created, last_at, plan, results) VALUES (?, ?, ?, ?, ?, '[]')",
+                      (sid, pid, now, now, json.dumps(plan)))
+            # Forget this player's abandoned shows after a day.
+            c.execute("DELETE FROM shows WHERE player_id = ? AND created < ?", (pid, now - 86400))
+        return sid
+
+    def get_show(self, sid: str, pid: str) -> dict | None:
+        with self._conn() as c:
+            row = c.execute("SELECT created, last_at, plan, results, done FROM shows WHERE id = ? AND player_id = ?",
+                            (sid, pid)).fetchone()
+        if row is None:
+            return None
+        return {"id": sid, "created": row[0], "last_at": row[1], "plan": json.loads(row[2]),
+                "results": json.loads(row[3]), "done": bool(row[4])}
+
+    def record_round(self, sid: str, results: list[dict], now: float | None = None) -> None:
+        with self.transaction() as c:
+            c.execute("UPDATE shows SET results = ?, last_at = ? WHERE id = ?",
+                      (json.dumps(results), now or time.time(), sid))
+
+    def finish_show(self, sid: str) -> bool:
+        """Mark a show as submitted; False if it already was (each show counts once)."""
+        with self.transaction() as c:
+            return c.execute("UPDATE shows SET done = 1 WHERE id = ? AND done = 0", (sid,)).rowcount == 1
 
     # ------------------------------------------------------------ analytics
 

@@ -8,6 +8,7 @@ import { makeSnapshot, OWN_FIELDS, RemoteTrack, SHARED_EVENTS, SNAP_EVERY } from
 import { World } from "./world.js";
 
 const STEP = 1 / 120;
+const UNSUPPORTED_LIMIT = 1.5; // seconds standing on nothing before it counts as cheating
 
 export class RoundHost {
   /** m: {level, physics, roster, qualify, countdown, index, seed}; now: seconds. */
@@ -41,7 +42,7 @@ export class RoundHost {
   }
 
   /** Move every person's character to where their (smoothed) reports say. */
-  _applyTracks(now) {
+  _applyTracks(now, dt) {
     const w = this.world;
     for (const [id, track] of this.tracks) {
       const b = w.bodies.find((q) => q.id === id);
@@ -52,6 +53,27 @@ export class RoundHost {
       for (const e of got.events.slice(0, 12)) {
         if (e && SHARED_EVENTS.has(e.type)) w.events.push({ ...e, id });
       }
+      this._checkGround(b, dt);
+    }
+  }
+
+  /**
+   * Only this simulation knows which tiles have crumbled and where the moving
+   * platforms are right now. Someone standing on nothing for well over the
+   * delay their reports arrive with isn't playing fair (or has lost touch):
+   * they're out.
+   */
+  _checkGround(b, dt) {
+    const w = this.world;
+    if (w.status !== "running" || b.falling || b.eliminated || b.hidden || b.finished || b.z > 0 || w.onFloor(b.x, b.y)) {
+      b.unsupported = 0;
+      return;
+    }
+    b.unsupported = (b.unsupported || 0) + dt;
+    if (b.unsupported > UNSUPPORTED_LIMIT) {
+      w.eliminate(b);
+      b.hidden = true;   // (the player's own browser only takes "out" from the host with this)
+      w.events.push({ type: "unfair", id: b.id, x: b.x, y: b.y });
     }
   }
 
@@ -65,7 +87,7 @@ export class RoundHost {
     const w = this.world;
     const dt = Math.min(0.25, Math.max(0, now - this.last));
     this.last = now;
-    this._applyTracks(now);
+    this._applyTracks(now, dt);
     // Nobody left racing: hurry the bots along.
     const ff = w.status === "running" && !w.bodies.some((b) => b.isHuman && !b.finished && !b.eliminated);
     this.acc += dt * (ff ? 3 : 1);

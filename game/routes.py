@@ -1,11 +1,11 @@
 """HTTP routes: the game page plus a small JSON API."""
 from __future__ import annotations
 
-import uuid
+import time as _time
 
 from flask import Blueprint, current_app, jsonify, render_template, request
 
-from . import identity, rules, storage
+from . import anticheat, identity, rules, storage
 from .levels import LEVELS, PALETTE, ROUND_OPTIONS, game_data, make_show
 from .ratelimit import RateLimiter
 
@@ -93,8 +93,8 @@ def reset():
     return jsonify(profile)
 
 
-def _shows() -> dict:
-    return current_app.config.setdefault("SHOWS", {})
+_show_limit = RateLimiter(rate=1 / 15, burst=8)       # new shows: a burst, then one per 15 s
+WALL_SLACK = 3.0  # seconds: a round can't take longer than the real time since the last one
 
 
 @bp.post("/api/show")
@@ -104,55 +104,91 @@ def new_show():
     count = data.get("rounds")
     if count not in ROUND_OPTIONS:
         return _error(f"rounds must be one of {ROUND_OPTIONS}")
+    if not _show_limit.allow(_pid()):
+        return _error("You're starting shows too quickly. Wait a moment.", 429)
     plan = make_show(count)
-    shows = _shows()
-    while len(shows) >= 50:  # forget abandoned shows
-        shows.pop(next(iter(shows)))
-    show_id = uuid.uuid4().hex
-    shows[show_id] = plan
+    show_id = _db().create_show(_pid(), plan, now=_clock())
     return jsonify({"show_id": show_id, "rounds": plan})
+
+
+def _number(value, lo, hi):
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and lo <= value <= hi
 
 
 @bp.post("/api/round")
 def round_done():
-    """Save a finished round's personal best straight away (the show may be quit later)."""
+    """A single-player round just ended: check it and save its personal best
+    straight away (the show may be quit later).
+
+    Body: {show_id, index, time, qualified, place, trace}. ``trace`` is the run
+    sampled every quarter second (see anticheat.validate_trace). A round that
+    fails the checks is kept (so the show can go on) but earns nothing."""
     data = request.get_json(silent=True) or {}
     show_id, index = data.get("show_id"), data.get("index")
-    plan = _shows().get(show_id) if isinstance(show_id, str) else None
-    if plan is None:
+    show = _db().get_show(show_id, _pid()) if isinstance(show_id, str) else None
+    if show is None or show["done"]:
         return _error("unknown show")
+    plan, done = show["plan"], show["results"]
     if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(plan):
         return _error("index must be a round of the show")
-    time, qualified = data.get("time"), data.get("qualified")
-    if isinstance(time, bool) or not isinstance(time, (int, float)) or not 0 <= time <= rules.MAX_TIME:
+    time_, qualified = data.get("time"), data.get("qualified")
+    if not _number(time_, 0, rules.MAX_TIME):
         return _error("time must be a number of seconds")
     if not isinstance(qualified, bool):
         return _error("qualified must be true or false")
-    res = {"level": plan[index]["level"], "qualified": qualified, "time": round(float(time), 2)}
+    if index < len(done):   # sent twice (a retry): same answer, nothing new
+        return jsonify({"records": [], "profile": _load(), "verified": done[index]["verified"]})
+    if index != len(done) or (done and not done[-1]["qualified"]):
+        return _error("rounds must be played in order")
+    level = plan[index]["level"]
+    place = data.get("place")
+    if not (isinstance(place, int) and not isinstance(place, bool) and 1 <= place <= 100):
+        place = None
+    problems = anticheat.validate_trace(level, data.get("trace"), float(time_), qualified)
+    elapsed = _clock() - show["last_at"]
+    if time_ > elapsed + WALL_SLACK:
+        problems.append("round took longer than the real time")
+    if qualified and place is not None and place > plan[index]["qualify"]:
+        problems.append("place doesn't qualify")
+    res = {"level": level, "qualified": qualified, "time": round(float(time_), 2), "place": place,
+           "verified": not problems}
+    _db().record_round(show_id, done + [res], now=_clock())
+    if problems:
+        current_app.logger.info("unverified round %s/%s: %s", show_id, index, "; ".join(problems[:4]))
+        return jsonify({"records": [], "profile": _load(), "verified": False})
     records, profile = _update(lambda p: rules.round_records(p, res))
-    return jsonify({"records": records, "profile": profile})
+    return jsonify({"records": records, "profile": profile, "verified": True})
+
+
+def _clock() -> float:
+    return current_app.config.get("CLOCK", _time.time)()
 
 
 @bp.post("/api/results")
 def results():
+    """The show is over: add it to the player's stats, using the rounds the
+    server checked and recorded as they ended (not a list from the browser)."""
     data = request.get_json(silent=True) or {}
     show_id = data.get("show_id")
-    if show_id is None:
-        plan = rules.SHOW  # the classic show
-    else:
-        plan = _shows().get(show_id) if isinstance(show_id, str) else None
-        if plan is None:
-            return _error("unknown show")
+    show = _db().get_show(show_id, _pid()) if isinstance(show_id, str) else None
+    if show is None or show["done"]:
+        return _error("unknown show")
+    plan = show["plan"]
     try:
-        rounds = rules.validate_rounds(data.get("rounds"), plan)
+        rounds = rules.validate_rounds([{k: v for k, v in r.items() if k != "verified"} for r in show["results"]], plan)
     except ValueError as exc:
         return _error(str(exc))
-    if show_id is not None:
-        _shows().pop(show_id, None)  # each show can be submitted once
-    (score, records), profile = _update(lambda p: rules.apply_results(p, rounds, plan))
+    if not _db().finish_show(show_id):
+        return _error("unknown show")
+    verified = all(r["verified"] for r in show["results"])
+    if verified:
+        (score, records), profile = _update(lambda p: rules.apply_results(p, rounds, plan))
+    else:
+        score, records, profile = rules.score_show(rounds, plan), [], _load()
     return jsonify({
         "score": score,
         "won": rules.is_win(rounds, plan),
+        "verified": verified,
         "records": records,
         "profile": profile,
         "level_names": {k: v["name"] for k, v in LEVELS.items()},

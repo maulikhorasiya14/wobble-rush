@@ -148,6 +148,7 @@ async function boot() {
         alpha = Math.min(1, acc / STEP);
       }
       const events = app.world.events;
+      if (!mp && app.mode === "play") recordTrace(events);
       renderer.consume(events, followId());
       handleEvents(events);
       events.length = 0;
@@ -459,7 +460,7 @@ async function startShow() {
     app.starting = false;
   }
   const human = { id: "you", name: app.profile.name, color: app.profile.color, isHuman: true };
-  app.show = { id, plan, round: 0, roster: [human, ...makeBots(app.data.players - 1, human.color)], results: [], records: [] };
+  app.show = { id, plan, round: 0, roster: [human, ...makeBots(app.data.players - 1, human.color)], results: [], records: [], traces: [] };
   wipe(showIntro);
 }
 
@@ -588,6 +589,7 @@ function beginRound() {
   // Reuse the world shown behind the intro card so the camera glides into place.
   if (app.world && app.world.level === lvl && app.world.status === "countdown") app.world.countdown = 3;
   else app.world = new World(lvl, app.data.physics, app.show.roster, { qualify: cfg.qualify, countdown: 3 });
+  app.trace = { rows: [], next: 0, respawned: false };
   renderer.cinematic?.("play");
   enterPlay("play", lvl, `Round ${app.show.round + 1} of ${app.show.plan.length}`);
 }
@@ -1064,11 +1066,34 @@ function flashTip(text) {
   app.tipFlashUntil = performance.now() + 2500;
 }
 
+/**
+ * Single player: sample your run four times a second. The server checks the
+ * trace (game/anticheat.py) before saving a round's records and rewards.
+ */
+function recordTrace(events) {
+  const t = app.trace, w = app.world, me = w?.human;
+  if (!t || !me || w.status !== "running") return;
+  for (const e of events) if (e.type === "respawn" && e.id === me.id) t.respawned = true;
+  if (w.time < t.next || t.rows.length >= 4000) return;
+  t.next = w.time + 0.25;
+  t.rows.push(traceRow(w.time, me, t.respawned));
+  t.respawned = false;
+}
+function traceRow(time, b, respawned) {
+  const r1 = (v) => Math.round(v * 10) / 10;
+  return [Math.round(time * 100) / 100, r1(b.x), r1(b.y), r1(b.z), (b.falling ? 1 : 0) | (respawned ? 2 : 0)];
+}
+
 function showRoundResult() {
   const w = app.world, r = w.result;
   const cfg = app.show.plan[app.show.round];
   const lvl = w.level;
   app.show.results.push({ level: cfg.level, qualified: r.playerQualified, time: r.time, place: r.place });
+  if (app.trace && w.human) {
+    app.trace.rows.push(traceRow(r.time, w.human, app.trace.respawned));
+    app.show.traces[app.show.round] = app.trace.rows;
+    app.trace = null;
+  }
   app.mode = "result";
   const last = app.show.round === app.show.plan.length - 1;
   const title = $("result-title");
@@ -1103,14 +1128,20 @@ function isNewBest(lvl, time, qualified) {
 }
 
 /** Keep a round's personal best straight away, even if the show is quit later. */
-async function saveRound(levelId, r) {
+async function saveRound(levelId, r, index = app.show?.round) {
   const show = app.show;
   if (!show?.id) return;
-  try {
-    const res = await api.saveRound(show.id, show.round, r.time, r.playerQualified);
+  const save = async () => {
+    const res = await api.saveRound(show.id, index, {
+      time: r.time, qualified: r.playerQualified, place: r.place ?? null, trace: show.traces[index] || [],
+    });
     app.profile = res.profile;
     show.records.push(...res.records);
-  } catch { /* the show's final results will save it instead */ }
+    if (res.verified === false) show.unverified = true;
+  };
+  // Rounds must reach the server in order: wait for the one before.
+  show.saving = (show.saving || Promise.resolve()).then(save).catch(() => save()).catch(() => { show.saveFailed = true; });
+  return show.saving;
 }
 
 /** "New record" lines on the show summary. */
@@ -1164,7 +1195,8 @@ async function finishShow() {
   app.onSpace = null;
   let res;
   try {
-    res = await api.submitShow(app.show.id, app.show.results);
+    await app.show.saving;
+    res = await api.submitShow(app.show.id);
   } catch (err) {
     showError(`Could not save results: ${err.message}`);
     backToMenu();
@@ -1194,7 +1226,11 @@ async function finishShow() {
   const records = [...app.show.records];
   for (const rec of res.records) if (!records.some((r) => r.label === rec.label)) records.push(rec);
   fillRecords(records);
-  if (!records.length) {
+  if (res.verified === false) {
+    const li = document.createElement("li");
+    li.textContent = "This show couldn't be checked by the server (a connection problem or an unusual run), so it doesn't count toward your stats.";
+    list.append(li);
+  } else if (!records.length) {
     const li = document.createElement("li");
     li.textContent = `Best score so far: ${app.profile.personal_best.best_score}`;
     list.append(li);

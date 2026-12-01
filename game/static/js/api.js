@@ -28,8 +28,8 @@ export const api = {
   tutorialDone: (time) => request("POST", "/api/profile/tutorial", { time }),
   resetProgress: () => request("POST", "/api/profile/reset", {}),
   newShow: (rounds) => request("POST", "/api/show", { rounds }),
-  saveRound: (showId, index, time, qualified) => request("POST", "/api/round", { show_id: showId, index, time, qualified }),
-  submitShow: (showId, rounds) => request("POST", "/api/results", { show_id: showId, rounds }),
+  saveRound: (showId, index, r) => request("POST", "/api/round", { show_id: showId, index, ...r }),
+  submitShow: (showId) => request("POST", "/api/results", { show_id: showId }),
   recoveryCode: () => request("POST", "/api/account/code", {}),
   restore: (code) => request("POST", "/api/account/restore", { code }),
 };

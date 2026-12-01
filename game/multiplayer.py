@@ -32,7 +32,7 @@ import time
 import uuid
 from collections import deque
 
-from . import rules
+from . import anticheat, rules
 from .levels import (BOT_NAMES, LEVELS, MAX_ROOM_PLAYERS, MP_BOT_OPTIONS, MP_ROUND_OPTIONS,
                      PALETTE, PHYSICS, make_show)
 
@@ -49,6 +49,10 @@ HOST_RESUME_GRACE = 8  # ...shorter for the round host: a browser-run round wait
                        # (generous: background tabs may only get to send one a minute)
 SERVER_HOST = "server" # the round "host" id when the server runs the round
 SLOW_LATE = 0.25       # a round host whose worker misses this share of its ticks is too slow
+# Where things are in a state report's body row (see encodeBody in netsync.js).
+ROW_X, ROW_Y, ROW_Z, ROW_FLAGS = 0, 1, 2, 18
+FLAG_FALLING, FLAG_ELIMINATED = 1 << 1, 1 << 3
+UNFAIR_NOTICE = 40     # rejected reports in a round before the player is told
 
 
 def clean_name(raw) -> str | None:
@@ -149,6 +153,7 @@ class Room:
         self.sim = None           # simhost.ServerSim running this room's rounds (server-run)
         self.round_host: Conn | None = None  # browser running the round (browser-run rounds)
         self.browser_only = False # the server engine failed here: run rounds in a browser
+        self.guards: dict[str, anticheat.MotionGuard] = {}  # player id -> this round's movement check
 
     def people(self) -> list[dict]:
         return [{"id": p.id, "name": p.name, "color": p.color} for p in self.players]
@@ -405,6 +410,8 @@ class Lobby:
         seed = self.rng.randrange(2 ** 31)   # same random door/tile layout for everyone
         on_server = self.sims is not None and not room.browser_only
         room.round_host = None if on_server else self._pick_round_host(room)
+        level = LEVELS[cfg["level"]]
+        room.guards = {r["id"]: anticheat.MotionGuard(level) for r in room.roster if r["isHuman"]}
         room.round_msg = {
             "t": "round", "index": room.index, "total": len(room.plan), "level": cfg["level"],
             "qualify": qualify, "final": room.index == len(room.plan) - 1,
@@ -488,6 +495,8 @@ class Lobby:
             if isinstance(e, dict) and e.get("type") in STATE_EVENTS and len(events) < 12:
                 events.append({k: e[k] for k in ("type", "x", "y", "dx", "dy")
                                if k in e and (k == "type" or isinstance(e[k], (int, float)))})
+        if not self._plausible(room, conn, row, events):
+            return
         at = msg.get("at")
         at = at if isinstance(at, (int, float)) and not isinstance(at, bool) else None
         state = {"t": "state", "id": conn.id, "at": at, "s": row, "ev": events}
@@ -495,6 +504,22 @@ class Lobby:
             room.sim.state(state)
         else:
             self._to_round(room).send(state)
+
+    def _plausible(self, room: Room, conn: Conn, row: list, events: list) -> bool:
+        """Is this move physically possible? Impossible ones are dropped, so the
+        character stays where it last legitimately was."""
+        guard = room.guards.get(conn.id)
+        if guard is None or len(row) <= ROW_FLAGS:
+            return guard is None
+        flags = int(row[ROW_FLAGS])
+        if flags & FLAG_ELIMINATED:
+            return True   # going out early gains nothing
+        ok, why = guard.check(time.monotonic(), row[ROW_X], row[ROW_Y], row[ROW_Z],
+                              bool(flags & FLAG_FALLING), any(e["type"] == "respawn" for e in events))
+        if not ok and guard.strikes == UNFAIR_NOTICE:
+            conn.send({"t": "notice", "message": "Your game is sending moves the server can't accept, so your "
+                                                 "character is stuck. Reload the page if this keeps happening."})
+        return ok
 
     def _perf(self, conn: Conn, msg: dict) -> None:
         """A round host's worker says how well it keeps up."""
