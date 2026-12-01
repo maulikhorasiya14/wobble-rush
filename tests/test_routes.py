@@ -221,3 +221,14 @@ def test_behind_a_proxy_cookies_are_secure(tmp_path, clock):
     res = app.test_client().get("/", headers={"X-Forwarded-Proto": "https", "X-Forwarded-For": "203.0.113.9"})
     assert "Secure" in res.headers["Set-Cookie"]
     assert res.headers["Strict-Transport-Security"].startswith("max-age=")
+
+
+def test_installable_app_and_share_tags(client):
+    page = client.get("/").get_data(as_text=True)
+    assert 'rel="manifest"' in page and 'property="og:image"' in page and "http://localhost/static/icons/og-image.png" in page
+    sw = client.get("/sw.js")
+    assert sw.status_code == 200 and sw.headers["Service-Worker-Allowed"] == "/"
+    manifest = client.get("/static/manifest.webmanifest").get_json(force=True)
+    assert manifest["start_url"].startswith("/") and any(i.get("purpose") == "maskable" for i in manifest["icons"])
+    for icon in manifest["icons"]:
+        assert client.get(icon["src"]).status_code == 200

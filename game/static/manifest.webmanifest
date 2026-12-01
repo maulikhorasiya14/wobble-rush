@@ -1,0 +1,17 @@
+{
+  "name": "Wobble Rush",
+  "short_name": "Wobble Rush",
+  "description": "A wobbly obstacle-course party game: race, survive and win the crown, alone or with up to 20 players.",
+  "start_url": "/?source=app",
+  "scope": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#1b0f45",
+  "theme_color": "#1b0f45",
+  "categories": ["games"],
+  "icons": [
+    { "src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/static/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -60,6 +60,15 @@ def index():
     return render_template("index.html")
 
 
+@bp.get("/sw.js")
+def service_worker():
+    """The service worker must come from the site root to look after the whole site."""
+    res = current_app.send_static_file("js/sw.js")
+    res.headers["Cache-Control"] = "no-cache"
+    res.headers["Service-Worker-Allowed"] = "/"
+    return res
+
+
 @bp.get("/api/levels")
 def levels():
     return jsonify(game_data())

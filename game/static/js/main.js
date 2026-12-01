@@ -1880,4 +1880,9 @@ on("btn-lobby-leave", backToMenu);
 // Handy for troubleshooting from the browser console.
 window.wobble = { app, get renderer() { return renderer; } };
 
+// Installable app + faster repeat visits (needs HTTPS, or localhost).
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+  navigator.serviceWorker.register("/sw.js").catch(() => { /* the game works without it */ });
+}
+
 boot();
