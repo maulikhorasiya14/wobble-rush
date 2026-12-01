@@ -8,7 +8,7 @@ Coordinates are in world pixels. On race courses the start is at the bottom
 """
 from __future__ import annotations
 
-from .courses import RACES
+from .courses import FINAL_RACES, RACES
 
 PHYSICS = {
     "radius": 16,          # character body radius
@@ -91,11 +91,14 @@ PRACTICE = {
     ],
     "tips": [
         {"y0": 2300, "y1": 2700, "text": "Move with WASD and look around with the mouse (click the game to capture it). Run to the finish!",
-         "text_2d": "Move with WASD or the arrow keys. Run to the finish!"},
-        {"y0": 2150, "y1": 2300, "text": "Gap ahead! Press SPACE to jump across it."},
+         "text_2d": "Move with WASD or the arrow keys. Run to the finish!",
+         "text_touch": "Drag your left thumb to move, and drag on the right side to look around. Run to the finish!"},
+        {"y0": 2150, "y1": 2300, "text": "Gap ahead! Press SPACE to jump across it.",
+         "text_touch": "Gap ahead! Tap JUMP to jump across it."},
         {"y0": 2040, "y1": 2150, "text": "Checkpoint! If you fall from here on, you respawn at this line."},
         {"y0": 1870, "y1": 2040, "text": "Spinning bar! JUMP just before it reaches you to hop over it."},
-        {"y0": 1780, "y1": 1870, "text": "Huge gap! JUMP, then press SHIFT in mid-air to DIVE and fly further."},
+        {"y0": 1780, "y1": 1870, "text": "Huge gap! JUMP, then press SHIFT in mid-air to DIVE and fly further.",
+         "text_touch": "Huge gap! Tap JUMP, then tap DIVE in mid-air to fly further."},
         {"y0": 1450, "y1": 1630, "text": "Moving walls shove you around. Wait for an opening, then go!"},
         {"y0": 1150, "y1": 1450, "text": "Bumpers bounce you away. Steer around them."},
         {"y0": 800, "y1": 1150, "text": "Cross the FINISH line to complete the tutorial!"},
@@ -242,9 +245,225 @@ PINBALL_PIT = {
                 for x, y in ((400, 230), (400, 570), (230, 240), (570, 240), (230, 560), (570, 560))],
 }
 
-# The twelve races are built section by section in courses.py.
-LEVELS = {lvl["id"]: lvl for lvl in (*RACES, PRACTICE, TILE_PANIC, SPIN_ARENA,
-                                     METEOR_MEADOW, BLIZZARD_BLUFF, CANNON_CLASH, PINBALL_PIT)}
+# ---------------------------------------------------------------- more survival rounds
+
+PATTERN_PANIC = {
+    "id": "pattern_panic",
+    "name": "Pattern Panic",
+    "type": "tiles",
+    "description": "A neon dance floor. Every few seconds a pattern lights up (stripes, a checkerboard, "
+                   "rings, corners) and those tiles drop away a moment later, then come back. "
+                   "Read the pattern and step onto a dark tile!",
+    "goal": "Stay on the floor until enough players have fallen.",
+    "time_limit": 100,
+    "camera": "chase",
+    "bounds": {"w": 810, "h": 810},
+    "theme": {"sky": ["#140b4a", "#ff6fd8"], "sea": "#2a0f5e", "void": ["#25163f", "#0d0618"],
+              "floorA": "#6a55e0", "floorB": "#5843c4", "side": "#2a1b6e", "crack": "#ff4fd8",
+              "bar": "#40d9ff", "bar2": "#ffffff", "env": "neon"},
+    "tiles": {"x": 0, "y": 0, "cols": 9, "rows": 9, "pitch": 90, "size": 84,
+              "touch_crumble": False, "crack_time": 1.3, "auto_crack_after": 9999, "auto_crack_every": 1,
+              "regrow": 2.4,
+              "patterns": {"start": 3.0, "every": 3.6, "every_min": 1.8, "ramp": 0.03,
+                           "warn": 1.35, "warn_min": 0.7}},
+    "human_lives": 1,
+}
+
+BOUNCE_BLITZ = {
+    "id": "bounce_blitz",
+    "name": "Bounce Blitz",
+    "type": "survival",
+    "description": "Giant gumballs bounce all over a candy arena that slowly shrinks. Watch the "
+                   "shadows: run underneath while a ball is up, and never be where it lands.",
+    "goal": "Stay on the arena until enough players have fallen.",
+    "time_limit": 85,
+    "camera": "fit",
+    "bounds": {"w": 800, "h": 800},
+    "theme": {"sky": ["#ff9ad5", "#fff1f8"], "sea": "#ff8fd0", "void": ["#3a1b3a", "#140714"],
+              "floorA": "#ffe0f0", "floorB": "#ffcce6", "side": "#c4588f", "bar": "#5b8cff", "bar2": "#ffffff",
+              "env": "candy"},
+    "arena": {"x": 400, "y": 400, "r": 350, "min_r": 210, "shrink_after": 30, "shrink_rate": 2.5},
+    "bouncers": [
+        {"x": 400, "y": 400, "amp": 220, "speed": 0.36 + 0.05 * i, "phase": i * 1.6, "ay": 220,
+         "speedY": 0.31 + 0.04 * i, "phaseY": i * 2.1, "r": 46, "hop": 1.6 + 0.15 * (i % 3),
+         "hphase": i * 0.41, "height": 240, "color": c}
+        for i, c in enumerate(("#ff5fa2", "#5b8cff", "#ffd23f", "#3ddc97"))
+    ],
+    "human_lives": 1,
+}
+
+# ---------------------------------------------------------------- hunt rounds
+
+RIBBON_RUMBLE = {
+    "id": "ribbon_rumble",
+    "name": "Ribbon Rumble",
+    "type": "hunt",
+    "game": "tag",
+    "description": "Some players start with a ribbon tail. Run into a player with a tail (or dive "
+                   "at them) to snatch it. Whoever holds a tail when time runs out qualifies.",
+    "goal": "Hold a tail when the time runs out.",
+    "time_limit": 70,
+    "timed": True,
+    "camera": "chase",
+    "bounds": {"w": 840, "h": 840},
+    "theme": {"sky": ["#ffb36b", "#fff1d6"], "sea": "#2fd4c8", "void": ["#1b3a2e", "#07140f"],
+              "floorA": "#fff0c2", "floorB": "#ffe39a", "side": "#e09a4a", "bar": "#ff5fa2", "bar2": "#ffffff",
+              "env": "tropical"},
+    "arena": {"x": 420, "y": 420, "r": 380, "min_r": 380, "shrink_after": 9999, "shrink_rate": 0},
+    "bumpers": [{"x": 420 + dx, "y": 420 + dy, "r": 30} for dx, dy in ((-170, 0), (170, 0), (0, -170), (0, 170))],
+    "spinners": [{"x": 420, "y": 420, "arm": 110, "arms": 2, "speed": 1.2, "thick": 14, "hub": 22}],
+    "respawn": True,
+}
+
+STAR_SCRAMBLE = {
+    "id": "star_scramble",
+    "name": "Star Scramble",
+    "type": "hunt",
+    "game": "stars",
+    "description": "Stars pop up all over the sky islands. Run through them to collect them; gold "
+                   "stars on the outer islands are worth 3. The first players to 10 stars qualify.",
+    "goal": "Collect 10 stars.",
+    "time_limit": 120,
+    "camera": "chase",
+    "bounds": {"w": 1000, "h": 1000},
+    "theme": {"sky": ["#2f8fff", "#cfe9ff"], "sea": "#7cc8ff", "void": ["#123a5e", "#071a2e"],
+              "floorA": "#fff3c4", "floorB": "#ffe48a", "side": "#d9a441", "bar": "#b47cff", "bar2": "#ffffff",
+              "env": "sky"},
+    "floors": [
+        rect(300, 300, 400, 400),                                   # the central plaza
+        rect(400, 20, 200, 200), rect(400, 780, 200, 200),          # outer islands
+        rect(20, 400, 200, 200), rect(780, 400, 200, 200),
+        rect(465, 210, 70, 100), rect(465, 690, 70, 100),           # bridges
+        rect(210, 465, 100, 70), rect(690, 465, 100, 70),
+    ],
+    "spinners": [{"x": 500, "y": 500, "arm": 150, "arms": 2, "speed": 1.1, "thick": 14, "hub": 20}],
+    "bumpers": [{"x": x, "y": y, "r": 26} for x, y in ((360, 360), (640, 360), (360, 640), (640, 640))],
+    "stars": {"target": 10, "start": 10, "max": 10, "every": 0.7, "gold": 0.25, "islands": [1, 2, 3, 4]},
+    "respawn": True,
+    "respawn_points": [{"x": 500, "y": 400}, {"x": 400, "y": 500}, {"x": 600, "y": 500}, {"x": 500, "y": 600}],
+}
+
+# ---------------------------------------------------------------- team rounds
+# Players are split into teams (shown by a coloured ring under each one). The
+# team in last place is knocked out; everyone else goes through.
+
+TEAM_COLORS = ["#ff5757", "#5b8cff", "#ffd23f", "#3ddc97"]
+TEAM_NAMES = ["Red", "Blue", "Yellow", "Green"]
+
+
+def _walls(*rects):
+    """Fixed walls (sliders that don't move): (centre x, centre y, w, h)."""
+    return [{"x": x, "y": y, "w": w, "h": h, "amp": 0, "speed": 0, "phase": 0, "wall": True} for x, y, w, h in rects]
+
+
+GOAL_RUSH = {
+    "id": "goal_rush",
+    "name": "Goal Rush",
+    "type": "team",
+    "game": "ball",
+    "description": "Two teams, one giant ball. Push it (or dive into it) into the other team's goal. "
+                   "The team with fewer goals when time runs out is knocked out.",
+    "goal": "Score more goals than the other team.",
+    "time_limit": 100,
+    "timed": True,
+    "teams": 2,
+    "camera": "chase",
+    "bounds": {"w": 1200, "h": 760},
+    "theme": {"sky": ["#4fc3ff", "#eafcff"], "sea": "#1fc8e8", "void": ["#123a5e", "#071a2e"],
+              "floorA": "#b8f5a0", "floorB": "#a2e88a", "side": "#4f9a3f", "bar": "#ff5757", "bar2": "#ffffff",
+              "env": "water"},
+    "floors": [rect(100, 80, 1000, 600), rect(20, 230, 80, 300), rect(1100, 230, 80, 300)],
+    "sliders": _walls((600, 68, 1048, 24), (600, 692, 1048, 24),
+                      (88, 155, 24, 150), (88, 605, 24, 150), (1112, 155, 24, 150), (1112, 605, 24, 150),
+                      (8, 380, 24, 324), (1192, 380, 24, 324),
+                      (54, 218, 92, 24), (54, 542, 92, 24), (1146, 218, 92, 24), (1146, 542, 92, 24)),
+    # The field is very gently bowl-shaped (`bowl`): the ball drifts back off the side walls.
+    "ball": {"x": 600, "y": 380, "r": 50, "friction": 0.55, "goal_x": [100, 1100], "mouth": [230, 530], "bowl": 0.9},
+    "team_spawns": [rect(160, 160, 300, 440), rect(740, 160, 300, 440)],
+    "respawn": True,
+}
+
+COLOR_CLAIM = {
+    "id": "color_claim",
+    "name": "Color Claim",
+    "type": "team",
+    "game": "paint",
+    "description": "Every tile you run over turns your team's colour. Paint as much of the floor as you "
+                   "can and repaint the others' tiles. The team with the fewest tiles at the end is out.",
+    "goal": "Paint more of the floor than at least one other team.",
+    "time_limit": 60,
+    "timed": True,
+    "camera": "chase",
+    "bounds": {"w": 900, "h": 900},
+    "theme": {"sky": ["#38b6ff", "#d9f6ff"], "sea": "#2fd4c8", "void": ["#1b3a2e", "#07140f"],
+              "floorA": "#f4f4f4", "floorB": "#e8e8e8", "side": "#9a9aa8", "crack": "#ffb347",
+              "bar": "#b47cff", "bar2": "#ffffff", "env": "tropical"},
+    "tiles": {"x": 0, "y": 0, "cols": 10, "rows": 10, "pitch": 90, "size": 86,
+              "touch_crumble": False, "crack_time": 1, "auto_crack_after": 9999, "auto_crack_every": 1, "paint": True},
+    "spinners": [{"x": 270, "y": 450, "arm": 130, "arms": 2, "speed": 1.0, "thick": 14, "hub": 18},
+                 {"x": 630, "y": 450, "arm": 130, "arms": 2, "speed": -1.0, "thick": 14, "hub": 18}],
+    "team_spawns": [rect(40, 40, 200, 200), rect(660, 660, 200, 200), rect(660, 40, 200, 200), rect(40, 660, 200, 200)],
+    "respawn": True,
+}
+
+# ---------------------------------------------------------------- logic round
+
+COLOR_RECALL = {
+    "id": "color_recall",
+    "name": "Color Recall",
+    "type": "logic",
+    "game": "recall",
+    "description": "The floor tiles flash bright colours, then go blank. A colour is called out, and "
+                   "a moment later every tile that wasn't that colour drops away. Remember where it was!",
+    "goal": "Remember the colours and stay on the floor.",
+    "time_limit": 150,
+    "camera": "chase",
+    "bounds": {"w": 760, "h": 760},
+    "theme": {"sky": ["#7f6bff", "#ffe6fb"], "sea": "#b47cff", "void": ["#25163f", "#0d0618"],
+              "floorA": "#f7f3ff", "floorB": "#ece4ff", "side": "#8a6cc9", "crack": "#ffb347",
+              "bar": "#ffd23f", "bar2": "#ffffff", "env": "candy"},
+    "tiles": {"x": 0, "y": 0, "cols": 8, "rows": 8, "pitch": 95, "size": 89,
+              "touch_crumble": False, "crack_time": 1, "auto_crack_after": 9999, "auto_crack_every": 1},
+    "recall": {"colors": ["#ff5fa2", "#5b8cff", "#ffd23f", "#3ddc97", "#ff8c42", "#b47cff"],
+               "names": ["Pink", "Blue", "Yellow", "Green", "Orange", "Purple"],
+               "start": 1.0, "show": 5.0, "show_min": 2.4, "blank": 2.2, "call": 2.6, "drop": 2.6, "back": 1.2},
+    "human_lives": 1,
+}
+
+# ---------------------------------------------------------------- final
+
+CRACKLE_POND = {
+    "id": "crackle_pond",
+    "name": "Crackle Pond",
+    "type": "tiles",
+    "description": "A frozen pond of thin ice. The first time you step on a tile it cracks; step onto "
+                   "a cracked tile again and it breaks. And it's slippery! Plan your path.",
+    "goal": "Be the last one standing to win the crown!",
+    "time_limit": 180,
+    "camera": "chase",
+    "bounds": {"w": 1220, "h": 1100},
+    "theme": {"sky": ["#7cc8ff", "#f4fbff"], "sea": "#5fb8e8", "void": ["#e4f1ff", "#a8c7ea"], "snow": True,
+              "floorA": "#e8f7ff", "floorB": "#d2efff", "side": "#7aa9cc", "crack": "#5b8cff",
+              "bar": "#5b8cff", "bar2": "#ffffff", "env": "snow"},
+    "tiles": {"shape": "hex", "x": 0, "y": 0, "cols": 12, "rows": 13, "pitch": 100, "size": 94,
+              "radius": 540, "touch_crumble": False, "crack_time": 0.4, "auto_crack_after": 9999,
+              "auto_crack_every": 1, "wear": {"auto_after": 45, "auto_every": 0.45}},
+    "zones": [{"type": "ice", "x": 0, "y": 0, "w": 1220, "h": 1100}],
+}
+
+# The races are built section by section in courses.py.
+LEVELS = {lvl["id"]: lvl for lvl in (*RACES, *FINAL_RACES, PRACTICE, TILE_PANIC, SPIN_ARENA,
+                                     METEOR_MEADOW, BLIZZARD_BLUFF, CANNON_CLASH, PINBALL_PIT,
+                                     PATTERN_PANIC, BOUNCE_BLITZ, RIBBON_RUMBLE, STAR_SCRAMBLE,
+                                     GOAL_RUSH, COLOR_CLAIM, COLOR_RECALL, CRACKLE_POND)}
+
+# What kind of round each is, as shown on the intro card.
+for _lvl in LEVELS.values():
+    if _lvl["type"] == "team":
+        _lvl.setdefault("team_colors", TEAM_COLORS)
+        _lvl.setdefault("team_names", TEAM_NAMES)
+    _lvl.setdefault("category", {"race": "race", "hunt": "hunt", "team": "team", "logic": "logic"}
+                    .get(_lvl["type"], "survival"))
 
 # ---------------------------------------------------------------- shows
 # Where each round can appear in a show, like a TV game show running order:
@@ -260,6 +479,16 @@ SLOTS = {
     "piston_pass": ["opener", "middle"],
     "lagoon_leap": ["opener", "middle"],
     "neon_nexus": ["middle"],
+    "tidal_run": ["opener", "middle"],
+    "pattern_panic": ["middle"],
+    "bounce_blitz": ["middle"],
+    "ribbon_rumble": ["middle"],
+    "star_scramble": ["middle"],
+    "goal_rush": ["middle"],
+    "color_claim": ["middle"],
+    "color_recall": ["middle"],
+    "crown_summit": ["final"],
+    "crackle_pond": ["final"],
     "sky_spires": ["middle"],
     "frosty_slopes": ["middle"],
     "drift_lifts": ["middle"],
@@ -277,8 +506,11 @@ for _id, _slots in SLOTS.items():
 POOL = {
     slot: [lid for lid, slots in SLOTS.items() if slot in slots] for slot in ("opener", "middle", "final")
 }
-POOL["race"] = [lid for lid in SLOTS if LEVELS[lid]["type"] == "race"]
-POOL["survival"] = [lid for lid in SLOTS if LEVELS[lid]["type"] in ("tiles", "survival")]
+POOL["race"] = [lid for lid in SLOTS if LEVELS[lid]["type"] == "race" and "final" not in SLOTS[lid]]
+POOL["survival"] = [lid for lid in SLOTS if LEVELS[lid]["type"] in ("tiles", "survival") and "final" not in SLOTS[lid]]
+# Party rounds: hunt, team and logic games (team games need enough players for teams).
+POOL["party"] = [lid for lid in SLOTS if LEVELS[lid]["type"] in ("hunt", "team", "logic") and "middle" in SLOTS[lid]]
+TEAM_MIN_PLAYERS = 6
 # How many players qualify from each round, for each show length.
 QUALIFY_BY_LENGTH = {3: [8, 4, 1], 4: [9, 6, 3, 1], 5: [10, 8, 6, 3, 1]}
 ROUND_OPTIONS = sorted(QUALIFY_BY_LENGTH)
@@ -333,9 +565,11 @@ def dive_jump_distance(physics: dict = PHYSICS) -> float:
 def make_show(rounds: int, rng=None, players: int | None = None) -> list[dict]:
     """A random show: an opener, random middle rounds, then a random final.
 
-    No round repeats. Survival rounds only appear in the middle (at most one,
-    or two in a 5-round show). ``players`` (multiplayer) scales how many
-    qualify per round and allows 1- and 2-round shows.
+    No round repeats. The middle mixes races, survival rounds and party rounds
+    (hunt, team and logic games): at most one survival and one party round, or
+    two of each in a 5-round show. Team games only come up while there are
+    enough players left to make teams. ``players`` (multiplayer) scales how
+    many qualify per round and allows 1- and 2-round shows.
     """
     import random
     rng = rng or random.Random()
@@ -350,16 +584,26 @@ def make_show(rounds: int, rng=None, players: int | None = None) -> list[dict]:
     opener = rng.choice(POOL["opener"])
     races = [lid for lid in POOL["middle"] if lid in POOL["race"] and lid != opener]
     survivals = [lid for lid in POOL["middle"] if lid in POOL["survival"]]
+    party = list(POOL["party"])
     rng.shuffle(races)
     rng.shuffle(survivals)
-    max_survival = 2 if rounds >= 5 else 1
+    rng.shuffle(party)
+    caps = {"survival": 2 if rounds >= 5 else 1, "party": 2 if rounds >= 5 else 1}
     middle = []
-    for _ in range(rounds - 2):
-        if survivals and max_survival and rng.random() < 0.5:
-            middle.append(survivals.pop())
-            max_survival -= 1
+    for i in range(rounds - 2):
+        entering = qualify[i]   # players left at the start of this middle round
+        fits = [lid for lid in party if LEVELS[lid]["type"] != "team" or entering >= TEAM_MIN_PLAYERS]
+        roll = rng.random()
+        if fits and caps["party"] and roll < 0.35:
+            pick = fits[0]
+            party.remove(pick)
+            caps["party"] -= 1
+        elif survivals and caps["survival"] and roll < 0.65:
+            pick = survivals.pop()
+            caps["survival"] -= 1
         else:
-            middle.append(races.pop())
+            pick = races.pop()
+        middle.append(pick)
     plan = [opener, *middle, rng.choice(POOL["final"])]
     return [{"level": lvl, "qualify": q} for lvl, q in zip(plan, qualify)]
 
@@ -378,6 +622,8 @@ def game_data() -> dict:
         "palette_names": PALETTE_NAMES,
         "bot_names": BOT_NAMES,
         "tutorial_level": "practice",
+        "team_colors": TEAM_COLORS,
+        "team_names": TEAM_NAMES,
         "multiplayer": {
             "max_players": MAX_ROOM_PLAYERS,
             "round_options": MP_ROUND_OPTIONS,

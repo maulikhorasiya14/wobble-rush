@@ -4,8 +4,8 @@
 
 An original 3D obstacle-course party game that runs in your browser. Play alone
 against 11 computer players, or **with up to 20 friends** in a multiplayer room joined
-with a 4-letter code. Survive knockout rounds (races, crumbling-tile survival rounds
-and a last-one-standing final) and try to win the crown.
+with a 4-letter code. Survive knockout rounds (races, survival rounds, party games like tag and team
+ball, and a final) and try to win the crown.
 
 ![Main menu](docs/screenshots/menu.png)
 
@@ -75,13 +75,13 @@ would drop everyone in a room; while editing the game, start it with
 
 ## Features
 
-- Pick a **3, 4 or 5-round** show; rounds are drawn at random from 18 rounds, each
+- Pick a **3, 4 or 5-round** show; rounds are drawn at random from 28 rounds, each
   tagged with where it can appear (opener, middle, final)
 - 7 themed worlds, each with its own 3D scenery: tropical islands, snowy peaks,
   candy land, high above the clouds, out at sea, a futuristic city and a neon arena
   (floors sit on floating islands or glowing frames; mountains, skylines and neon
   hills on the horizon)
-- 12 long races (9,000–10,500 px, 10–12 sections each, from a library of 48 section
+- 13 long races (9,000–10,500 px, 10–12 sections each, from a library of 48 section
   types in `game/courses.py`; every race has its own signature sections, no section
   type appears in more than three races, and the finish stays hidden in the distance
   until you get close). Obstacles include rotating hammers, vanishing platforms, bumper
@@ -90,9 +90,15 @@ would drop everyone in a room; while editing the game, start it with
   with door and tile layouts reshuffled every round (the same for everyone in
   multiplayer): Spin Sprint, Conveyor Canyon, Bounce Bay, Frosty Slopes, Hammer Hall,
   Drift Lifts, Gusty Gorge, Turntable Trail, Piston Pass, Neon Nexus, Sky Spires,
-  Lagoon Leap
-- 3 survival rounds: Tile Panic, Meteor Meadow, Blizzard Bluff
-- 3 finals: Spin Arena, Cannon Clash, Pinball Pit
+  Lagoon Leap, and Tidal Run, where the rising sea knocks out anyone it catches
+- 5 survival rounds: Tile Panic, Meteor Meadow, Blizzard Bluff, Pattern Panic, Bounce Blitz
+- 5 party rounds: Ribbon Rumble (tail tag), Star Scramble (first to 10 stars),
+  Goal Rush (two teams, one giant ball), Color Claim (paint the floor in your team's
+  colour) and Color Recall (remember where the called colour was)
+- 5 finals: Spin Arena, Cannon Clash, Pinball Pit, Crackle Pond (thin ice) and
+  Crown Summit (a final race: first to grab the crown wins)
+- Plays on phones and tablets (on-screen joystick, JUMP / DIVE buttons, drag to look)
+  and with gamepads, as well as keyboard and mouse
 - 11 AI rivals with different skill levels
 - **Multiplayer rooms**: up to 20 people join with a 4-letter code; the host picks
   1–5 rounds and can fill empty spots with bots (12 by default). Fewer players
@@ -141,7 +147,7 @@ wobble-rush/
 ├── game/
 │   ├── __init__.py          # Flask app factory
 │   ├── levels.py            # Levels, physics, show format, palette
-│   ├── courses.py           # The twelve race courses, built from sections
+│   ├── courses.py           # The race courses, built from sections
 │   ├── rules.py             # Result validation, scoring, personal bests
 │   ├── storage.py           # JSON save file load/save/reset
 │   ├── routes.py            # Page + JSON API
@@ -160,7 +166,8 @@ wobble-rush/
 │           ├── render3d.js  # 3D renderer: scene, characters, animation, camera
 │           ├── scenery.js   # 3D surroundings for each themed world
 │           ├── render.js    # Classic 2D renderer (fallback) + progress bar
-│           ├── input.js     # Keyboard input
+│           ├── input.js     # Keyboard, mouse and gamepad input
+│           ├── touch.js     # On-screen controls for phones and tablets
 │           ├── sfx.js       # Sound effects and mixing (Web Audio)
 │           ├── music.js     # Background music: original tunes on a small sequencer
 │           └── api.js       # Calls to the Python API

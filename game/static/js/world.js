@@ -57,7 +57,7 @@ export class World {
     // Giant bouncing balls: bounce up and down while drifting across the course.
     this.bouncers = (level.bouncers || []).map((o) => {
       const s = this._bouncerAt(o, 0);
-      return { ...o, bx: s.x, pbx: s.x, bz: s.z, pbz: s.z, vx: 0 };
+      return { ...o, bx: s.x, pbx: s.x, by: s.y, pby: s.y, bz: s.z, pbz: s.z, vx: 0, vy: 0 };
     });
     // Newer obstacle types (see levels.py): belts/ice/wind zones, bounce pads,
     // swinging hammers, rolling balls and moving platforms.
@@ -89,7 +89,8 @@ export class World {
     });
     // Each round shuffles which doors are real and where the hidden tile path runs.
     // Everyone in a multiplayer round gets the same seed, so the same layout.
-    const rng = seeded(opts.seed ?? Math.floor(Math.random() * 2 ** 31));
+    this.seed = opts.seed ?? Math.floor(Math.random() * 2 ** 31);
+    const rng = seeded(this.seed);
     this.doors = buildDoors(level.doors || [], rng);
     this.ghosts = buildGhosts(level.ghosts || [], rng);
     this.tilts = (level.tilts || []).map((t) => ({ ...t, angle: 0, vel: 0 }));
@@ -103,8 +104,49 @@ export class World {
     this.tiles = level.tiles ? buildTiles(level.tiles) : null;
     this.autoCrackT = 0;
 
+    // ---- party rounds (hunt, team and logic games; see levels.py)
+    this.game = level.game || null;
+    this.teamCount = 0;
+    this.teamScore = [];
+    this.loserTeam = -1;
+    this.overtime = false;
+    const teamOf = new Map();
+    if (level.type === "team") {
+      const n = roster.length;
+      // Enough teams that knocking out the last one leaves about `qualify` players.
+      const want = level.teams || Math.round(n / Math.max(1, n - this.qualify));
+      this.teamCount = Math.max(2, Math.min(4, want, Math.floor(n / 2)));
+      const order = roster.map((p) => p.id);
+      for (let i = order.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [order[i], order[j]] = [order[j], order[i]];
+      }
+      order.forEach((id, i) => teamOf.set(id, i % this.teamCount));
+      this.teamScore = new Array(this.teamCount).fill(0);
+    }
+    this.stars = [];      // Star Scramble: {id, x, y, v}
+    this.starId = 0;
+    this.starT = 0.6;
+    this.ball = level.ball ? { x: level.ball.x, y: level.ball.y, px: level.ball.x, py: level.ball.y, vx: 0, vy: 0,
+      r: level.ball.r, rot: 0, wait: 0 } : null;
+    this.patT = level.tiles?.patterns?.start ?? 0;
+    this.recallCache = new Map();
+    this.recallDone = { call: -1, drop: -1 };
+
     const spawns = this._spawnPoints(roster.length);
-    this.bodies = roster.map((p, i) => this._makeBody(p, spawns[i]));
+    this.bodies = roster.map((p, i) => this._makeBody(p, spawns[i], teamOf.get(p.id) ?? -1));
+    this.paint = this.tiles && level.tiles.paint ? new Int8Array(this.tiles.list.length).fill(-1) : null;
+    if (level.team_spawns) this._teamSpawns();
+    if (this.game === "tag") {
+      // The first tails go to random players.
+      const ids = this.bodies.map((b) => b.id);
+      const n = Math.max(1, Math.min(this.qualify, ids.length - 1));
+      for (let k = 0; k < n; k++) {
+        const j = k + Math.floor(rng() * (ids.length - k));
+        [ids[k], ids[j]] = [ids[j], ids[k]];
+        this.bodies.find((b) => b.id === ids[k]).tail = true;
+      }
+    }
     this.human = opts.localId !== undefined
       ? this.bodies.find((b) => b.id === opts.localId) || null
       : this.bodies.find((b) => b.isHuman) || null;
@@ -112,7 +154,7 @@ export class World {
 
   // ---------------------------------------------------------------- setup
 
-  _makeBody(p, sp) {
+  _makeBody(p, sp, team = -1) {
     const skill = Math.min(p.skill ?? Math.random(), this.level.bot_skill_max ?? 1);
     return {
       id: p.id, name: p.name, color: p.color, isHuman: !!p.isHuman,
@@ -124,6 +166,7 @@ export class World {
       sliding: false, squash: 0, walk: Math.random() * 10, hitT: 0, crown: false,
       lives: p.isHuman ? (this.level.human_lives ?? 0) : 0,
       speedMul: p.isHuman ? 1 : (0.84 + 0.16 * skill) * (this.level.bot_pace ?? 1),
+      score: 0, tail: false, team, immune: 0, tileOn: null,
       brain: p.isHuman ? null : makeBrain(skill),
     };
   }
@@ -155,6 +198,13 @@ export class World {
       for (let i = 0; i < n; i++) {
         const a = (i / n) * TAU + TAU / (2 * n) + Math.PI / 2;
         pts.push({ x: A.x + Math.cos(a) * A.r * 0.5, y: A.y + Math.sin(a) * A.r * 0.5 });
+      }
+    } else {
+      // Islands and fields: a ring round the middle (team rounds move everyone to their side after).
+      const cx = L.bounds.w / 2, cy = L.bounds.h / 2;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * TAU + 0.3;
+        pts.push({ x: cx + Math.cos(a) * 175, y: cy + Math.sin(a) * 175 });
       }
     }
     return pts;
@@ -223,8 +273,9 @@ export class World {
   /** A bouncing ball's sideways position and height (of its lowest point) at time t. */
   _bouncerAt(o, t) {
     const x = o.x + (o.amp || 0) * Math.sin(t * (o.speed || 0) + (o.phase || 0));
+    const y = o.y + (o.ay || 0) * Math.sin(t * (o.speedY || 0) + (o.phaseY || 0));
     const u = (((t + (o.hphase || 0)) / o.hop) % 1 + 1) % 1;
-    return { x, z: o.height * 4 * u * (1 - u) };   // a parabola: up, then back down hard
+    return { x, y, z: o.height * 4 * u * (1 - u) };   // a parabola: up, then back down hard
   }
 
   ghostAt(x, y) {
@@ -315,7 +366,7 @@ export class World {
     }
     for (const o of this.bouncers) {
       const s = this._bouncerAt(o, this.time + ahead);
-      const dx = x - s.x, dy = y - o.y, rr = o.r + R + 8;
+      const dx = x - s.x, dy = y - s.y, rr = o.r + R + 8;
       if (s.z < 50 && dx * dx + dy * dy < rr * rr) return true;
     }
     for (const p of this.pistons) {
@@ -390,6 +441,7 @@ export class World {
     for (const b of this.bodies) if (!this.external.has(b.id)) this._floorCheck(b, dt);
     if (this.tiles) this._updateTiles(dt);
     if (this.ghosts.length) this._updateGhosts(dt);
+    if (this.status === "running") this._updateModes(dt);
     // People moved by other browsers still break doors and get spotted on real ones.
     if (this.external.size && this.doors.length) {
       for (const b of this._active()) if (this.external.has(b.id)) this._touchDoors(b, false);
@@ -429,9 +481,10 @@ export class World {
     }
     for (const o of this.bouncers) {
       const s = this._bouncerAt(o, this.time);
-      o.pbx = o.bx; o.pbz = o.bz;
+      o.pbx = o.bx; o.pby = o.by; o.pbz = o.bz;
       o.vx = (s.x - o.bx) / dt;
-      o.bx = s.x; o.bz = s.z;
+      o.vy = (s.y - o.by) / dt;
+      o.bx = s.x; o.by = s.y; o.bz = s.z;
     }
     for (const p of this.pads) p.pulse = Math.max(0, p.pulse - dt * 3);
 
@@ -686,6 +739,17 @@ export class World {
       b.stun = 0;
       b.fx = 0; b.fy = -1;
       this.events.push({ type: "respawn", id: b.id, x: b.x, y: b.y });
+    } else if (this.level.respawn) {
+      // Hunt and team games: nobody is knocked out by a fall, you just drop back in.
+      const sp = this._respawnSpot(b);
+      b.x = sp.x;
+      b.y = sp.y;
+      b.z = 90;
+      b.px = b.x; b.py = b.y; b.pz = b.z;
+      b.stun = 0;
+      b.tileOn = null;
+      this.events.push({ type: "respawn", id: b.id, x: b.x, y: b.y });
+      if (b.tail) this._passTail(b, null);
     } else if (b.lives > 0) {
       // Player assist: drop back in on a safe tile instead of being knocked out.
       b.lives--;
@@ -760,7 +824,7 @@ export class World {
       }
       for (const o of this.bouncers) {
         // You can run underneath while it's up in the air; when it comes down it flattens you.
-        if (o.bz < 40 && b.z < o.bz + o.r) this._hitBall(b, o.bx, o.y, o.r * 0.92, o.vx, 0, 1.35);
+        if (o.bz < 40 && b.z < o.bz + o.r) this._hitBall(b, o.bx, o.by, o.r * 0.92, o.vx, o.vy || 0, 1.35);
       }
       for (const p of this.pistons) this._hitSlider(b, p, R);
       for (const p of this.popups) {
@@ -1040,7 +1104,12 @@ export class World {
     this._checkPad(b);
     if (!b.eliminated && !b.falling) {
       this._collideOne(b);
+      if (this.ball) this._ballBlocks(b);
       this._pushAway(b);
+    }
+    if (this.level.flood && this.status === "running" && !b.finished && !b.eliminated && b.y > this.floodY(this.time)) {
+      this.eliminate(b);
+      b.hidden = true;
     }
     this._floorCheck(b, dt);
     if (this.type === "race" && this.status === "running" && !b.finished && !b.falling && !b.eliminated) {
@@ -1111,6 +1180,8 @@ export class World {
   _updateTiles(dt) {
     const cfg = this.tiles.cfg;
     if (this.status === "running" && cfg.meteors) this._updateMeteors(dt, cfg);
+    if (this.status === "running" && cfg.patterns) this._updatePatterns(dt, cfg.patterns);
+    if (this.status === "running" && cfg.wear) this._updateWear(dt, cfg);
     for (const m of this.meteors) m.t -= dt;
     this.meteors = this.meteors.filter((m) => m.t > -0.6);
     if (this.status === "running" && cfg.touch_crumble !== false) {
@@ -1147,8 +1218,381 @@ export class World {
         }
       } else if (t.state === "gone") {
         t.goneT += dt;
+        if (cfg.regrow && t.goneT >= cfg.regrow) { t.state = "solid"; t.goneT = 0; }
       }
     }
+  }
+
+  // ---------------------------------------------------------------- party rounds
+
+  _updateModes(dt) {
+    if (this.game === "tag") this._updateTag(dt);
+    else if (this.game === "stars") this._updateStars(dt);
+    else if (this.game === "ball") this._updateBall(dt);
+    if (this.paint) {
+      const counts = new Array(this.teamCount).fill(0);
+      for (const b of this._active()) {
+        if (b.z > 0 || b.team < 0) continue;
+        const t = this.tileAt(b.x, b.y);
+        if (t && t.state !== "gone") this.paint[t.i] = b.team;
+      }
+      for (const v of this.paint) if (v >= 0) counts[v]++;
+      this.teamScore = counts;
+    }
+    if (this.level.recall) this._updateRecall();
+  }
+
+  /** Ribbon Rumble: touch someone with a tail (or dive at them) to take it. */
+  _updateTag(dt) {
+    for (const b of this.bodies) b.immune = Math.max(0, b.immune - dt);
+    const act = this._active();
+    for (const a of act) {
+      if (a.tail) continue;
+      for (const h of act) {
+        if (!h.tail || h.immune > 0 || h === a) continue;
+        const reach = 2 * this.R + (a.diving ? 20 : 6);
+        if (Math.abs(a.z - h.z) > 40 || Math.hypot(a.x - h.x, a.y - h.y) > reach) continue;
+        h.tail = false;
+        a.tail = true;
+        a.immune = 3;   // a moment to get away before it can be taken back
+        h.stun = Math.max(h.stun, 0.6);
+        this.events.push({ type: "tag", id: a.id, from: h.id, x: h.x, y: h.y });
+        break;
+      }
+    }
+  }
+
+  /** A tail holder fell off: the nearest player without a tail gets it. */
+  _passTail(from) {
+    let best = null, bd = Infinity;
+    for (const o of this._active()) {
+      if (o === from || o.tail) continue;
+      const d = Math.hypot(o.x - from.x, o.y - from.y);
+      if (d < bd) { bd = d; best = o; }
+    }
+    if (!best) return;
+    from.tail = false;
+    best.tail = true;
+    best.immune = 1.2;
+    this.events.push({ type: "tag", id: best.id, from: from.id, x: best.x, y: best.y });
+  }
+
+  /** Pop up one star: mostly on the central plaza, sometimes on an outer island (maybe gold). */
+  _spawnStar(S) {
+    const floors = this.level.floors;
+    for (let tries = 0; tries < 8; tries++) {
+      const island = Math.random() < 0.35;
+      const fi = island ? S.islands[Math.floor(Math.random() * S.islands.length)] : 0;
+      const f = floors[fi];
+      const x = f.x + 30 + Math.random() * (f.w - 60), y = f.y + 30 + Math.random() * (f.h - 60);
+      if (this.solidAt(x, y) || this.stars.some((st) => Math.hypot(st.x - x, st.y - y) < 60)) continue;
+      // Not right under someone: a star should be something you run for.
+      if (tries < 6 && this._active().some((b) => Math.hypot(b.x - x, b.y - y) < 70)) continue;
+      this.stars.push({ id: ++this.starId, x, y, v: island && Math.random() < S.gold * 2 ? 3 : 1 });
+      return;
+    }
+  }
+
+  /** Star Scramble: stars pop up on the islands; run through them to collect. */
+  _updateStars(dt) {
+    const S = this.level.stars;
+    if (!this.starsSeeded) {  // the arena starts full of stars, so there's a scramble from GO
+      this.starsSeeded = true;
+      for (let i = 0; i < (S.start || 0); i++) this._spawnStar(S);
+    }
+    this.starT -= dt;
+    if (this.starT <= 0 && this.stars.length < S.max) {
+      this.starT = S.every;
+      this._spawnStar(S);
+    }
+    for (const b of this._active()) {
+      if (b.z > 60 || b.finished) continue;
+      for (let k = this.stars.length - 1; k >= 0; k--) {
+        const st = this.stars[k];
+        if (Math.hypot(st.x - b.x, st.y - b.y) > this.R + 22) continue;
+        this.stars.splice(k, 1);
+        b.score += st.v;
+        this.events.push({ type: "star", id: b.id, v: st.v, x: st.x, y: st.y });
+        if (b.score >= S.target) {
+          b.finished = true;
+          b.finishTime = this.time;
+          b.hideAt = this.time + 1.2;
+          this.finishers.push(b.id);
+          this.events.push({ type: "finish", id: b.id, place: this.finishers.length, x: b.x, y: b.y });
+          break;
+        }
+      }
+    }
+  }
+
+  /** Goal Rush: players shove the ball; it rolls, bounces off the walls and can go in a goal. */
+  _updateBall(dt) {
+    const B = this.ball, cfg = this.level.ball, R = this.R;
+    B.px = B.x; B.py = B.y;
+    if (B.wait > 0) {
+      B.wait -= dt;
+      B.vx *= 0.9; B.vy *= 0.9;
+      B.x += B.vx * dt; B.y += B.vy * dt;
+      if (B.wait <= 0) { B.x = B.px = cfg.x; B.y = B.py = cfg.y; B.vx = B.vy = 0; this.events.push({ type: "kickoff", x: B.x, y: B.y }); }
+      return;
+    }
+    for (const b of this._active()) {
+      if (b.z > B.r * 1.5) continue;
+      const dx = B.x - b.x, dy = B.y - b.y, d = Math.hypot(dx, dy), rr = B.r + R;
+      if (d >= rr) continue;
+      const nx = d > 1e-4 ? dx / d : 1, ny = d > 1e-4 ? dy / d : 0, over = rr - d;
+      const ext = this.external.has(b.id);
+      B.x += nx * over * (ext ? 1 : 0.75);
+      B.y += ny * over * (ext ? 1 : 0.75);
+      if (!ext) { b.x -= nx * over * 0.25; b.y -= ny * over * 0.25; }
+      const rel = b.vx * nx + b.vy * ny;
+      const kick = Math.max(0, rel) * 1.3 + 35 + (b.diving ? 460 : 0);
+      B.vx += nx * kick * 0.5;
+      B.vy += ny * kick * 0.5;
+      if (b.diving || rel > 200) this.events.push({ type: "kick", id: b.id, x: B.x, y: B.y });
+    }
+    const sp = Math.hypot(B.vx, B.vy);
+    if (sp > 700) { B.vx *= 700 / sp; B.vy *= 700 / sp; }
+    const k = Math.exp(-(cfg.friction ?? 0.9) * dt);
+    B.vx *= k; B.vy *= k;
+    if (cfg.bowl) B.vy += (cfg.y - B.y) * cfg.bowl * dt;
+    B.x += B.vx * dt;
+    B.y += B.vy * dt;
+    B.rot += (Math.hypot(B.vx, B.vy) * dt) / B.r;
+    // Bounce off the walls.
+    for (const w of this.sliders) {
+      if (!w.wall) continue;
+      const qx = clamp(B.x, w.cx - w.w / 2, w.cx + w.w / 2), qy = clamp(B.y, w.y - w.h / 2, w.y + w.h / 2);
+      const ddx = B.x - qx, ddy = B.y - qy, dd = Math.hypot(ddx, ddy);
+      if (dd >= B.r || dd < 1e-4) continue;
+      const nx = ddx / dd, ny = ddy / dd;
+      B.x = qx + nx * B.r;
+      B.y = qy + ny * B.r;
+      const vn = B.vx * nx + B.vy * ny;
+      if (vn < 0) { B.vx -= 1.75 * vn * nx; B.vy -= 1.75 * vn * ny; }
+    }
+    const inMouth = B.y > cfg.mouth[0] && B.y < cfg.mouth[1];
+    let scorer = -1;
+    if (inMouth && B.x < cfg.goal_x[0] - 8) scorer = 1;      // over the left goal line: Blue scores
+    if (inMouth && B.x > cfg.goal_x[1] + 8) scorer = 0;      // over the right goal line: Red scores
+    if (scorer >= 0) {
+      this.teamScore[scorer]++;
+      B.wait = 1.6;
+      this.events.push({ type: "goal", team: scorer, x: B.x, y: B.y });
+    }
+  }
+
+  /** Your own character can't walk through the ball (multiplayer: the host moves the ball). */
+  _ballBlocks(b) {
+    const B = this.ball;
+    if (b.z > B.r * 1.5) return;
+    const dx = b.x - B.x, dy = b.y - B.y, d = Math.hypot(dx, dy), rr = B.r + this.R;
+    if (d >= rr || d < 1e-4) return;
+    b.x = B.x + (dx / d) * rr;
+    b.y = B.y + (dy / d) * rr;
+  }
+
+  _teamSpawns() {
+    const rects = this.level.team_spawns;
+    const per = new Map();
+    for (const b of this.bodies) {
+      if (b.team < 0) continue;
+      const list = per.get(b.team) || [];
+      list.push(b);
+      per.set(b.team, list);
+    }
+    for (const [team, list] of per) {
+      const r = rects[team % rects.length];
+      const cols = Math.ceil(Math.sqrt(list.length));
+      list.forEach((b, i) => {
+        b.x = b.px = r.x + ((i % cols) + 0.5) * (r.w / cols);
+        b.y = b.py = r.y + (Math.floor(i / cols) + 0.5) * (r.h / Math.ceil(list.length / cols));
+      });
+    }
+  }
+
+  _respawnSpot(b) {
+    const L = this.level;
+    if (L.team_spawns && b.team >= 0) {
+      const r = L.team_spawns[b.team % L.team_spawns.length];
+      return { x: r.x + Math.random() * r.w, y: r.y + Math.random() * r.h };
+    }
+    if (L.respawn_points) {
+      const p = L.respawn_points[Math.floor(Math.random() * L.respawn_points.length)];
+      return { x: p.x + rand(-30, 30), y: p.y + rand(-30, 30) };
+    }
+    return this._safeSpot();
+  }
+
+  /** Team scores decide who's out; the round ends when time runs out (or a golden goal). */
+  _partyRules() {
+    const L = this.level;
+    if (this.game === "stars") {
+      for (const b of this.bodies) if (b.finished && !b.isHuman && !b.hidden && this.time >= b.hideAt) b.hidden = true;
+      if (this.finishers.length >= this.qualify) { this._end("full"); return; }
+    }
+    if (this.multiplayer && !this.bodies.some((b) => b.isHuman && !b.eliminated)) { this._end("eliminated"); return; }
+    const limit = L.time_limit + (this.overtime ? 30 : 0);
+    if (this.type === "team" && this.overtime && this._loser(false) >= 0) { this._settle(); this._end("goal"); return; }
+    if (this.time < limit) return;
+    if (this.type === "team") {
+      if (this.game === "ball" && !this.overtime && this._loser(false) < 0) {
+        this.overtime = true;   // level after full time: next goal wins
+        this.events.push({ type: "overtime" });
+        return;
+      }
+      this._settle();
+    }
+    this._end("time");
+  }
+
+  /** The team in last place (-1 while there's a tie for last, unless `force`). */
+  _loser(force) {
+    const live = [...Array(this.teamCount).keys()].filter((t) => this.bodies.some((b) => b.team === t && !b.eliminated));
+    if (!live.length) return -1;
+    const low = Math.min(...live.map((t) => this.teamScore[t]));
+    const last = live.filter((t) => this.teamScore[t] === low);
+    if (last.length === 1 || force) return last[Math.floor(Math.random() * last.length)];
+    return -1;
+  }
+
+  _settle() {
+    this.loserTeam = this._loser(true);
+  }
+
+  /** Color Recall: where the cycle is at time t, and this cycle's colours. */
+  recallState(t) {
+    const R = this.level.recall;
+    if (!R) return null;
+    if (this._rsT === t && this._rs) return this._rs;
+    let st = { phase: "wait", cycle: -1, left: 0 };
+    let u = t - R.start;
+    if (this.status !== "countdown" && u >= 0) {
+      for (let k = 0; k < 500; k++) {
+        const show = Math.max(R.show_min, R.show - 0.5 * k);
+        const parts = [["show", show], ["blank", R.blank], ["call", R.call], ["drop", R.drop], ["back", R.back]];
+        const len = parts.reduce((a, p) => a + p[1], 0);
+        if (u >= len) { u -= len; continue; }
+        for (const [name, d] of parts) {
+          if (u < d) { st = { phase: name, cycle: k, left: d - u, dur: d, ...this._recallColors(k) }; break; }
+          u -= d;
+        }
+        break;
+      }
+    }
+    this._rsT = t;
+    this._rs = st;
+    return st;
+  }
+
+  _recallColors(k) {
+    if (this.recallCache.has(k)) return this.recallCache.get(k);
+    const R = this.level.recall, n = this.tiles.list.length;
+    const rng = seeded((this.seed ^ (k * 2654435761)) >>> 0);
+    const kinds = Math.min(R.colors.length, 4 + Math.floor(k / 2));   // more colours as it goes on
+    const colors = new Int8Array(n);
+    const count = new Array(kinds).fill(0);
+    for (let i = 0; i < n; i++) { colors[i] = Math.floor(rng() * kinds); count[colors[i]]++; }
+    const ok = count.map((c, i) => [c, i]).filter(([c]) => c >= 4).map(([, i]) => i);
+    const called = ok.length ? ok[Math.floor(rng() * ok.length)] : count.indexOf(Math.max(...count));
+    const out = { colors, called };
+    this.recallCache.set(k, out);
+    return out;
+  }
+
+  _updateRecall() {
+    const st = this.recallState(this.time);
+    if (st.phase === "call" && this.recallDone.call !== st.cycle) {
+      this.recallDone.call = st.cycle;
+      this.events.push({ type: "call", c: st.called });
+    }
+    if (st.phase === "drop" && this.recallDone.drop !== st.cycle) {
+      this.recallDone.drop = st.cycle;
+      for (const t of this.tiles.list) {
+        if (st.colors[t.i] !== st.called) { t.state = "gone"; t.goneT = 0; }
+      }
+      this.events.push({ type: "drop" });
+    }
+    if ((st.phase === "back" || st.phase === "show") && this.tiles.list.some((t) => t.state !== "solid")) {
+      for (const t of this.tiles.list) { t.state = "solid"; t.goneT = 0; }
+    }
+  }
+
+  /** Pattern Panic: light up a pattern of tiles; they drop after a warning, then grow back. */
+  _updatePatterns(dt, P) {
+    this.patT -= dt;
+    if (this.patT > 0) return;
+    this.patT = Math.max(P.every_min, P.every - P.ramp * this.time);
+    const warn = Math.max(P.warn_min, P.warn - P.ramp * 0.5 * this.time);
+    const cfg = this.tiles.cfg, mc = (cfg.cols - 1) / 2, mr = (cfg.rows - 1) / 2;
+    const k = Math.floor(Math.random() * 3), q = Math.floor(Math.random() * 4);
+    const pats = [
+      (t) => t.r % 2 === k % 2,
+      (t) => t.c % 2 === k % 2,
+      (t) => (t.r + t.c) % 2 === k % 2,
+      (t) => (t.r + t.c) % 3 === k,
+      (t) => (t.c < mc ? 0 : 1) + (t.r < mr ? 0 : 2) !== q && (t.c < mc ? 0 : 1) + (t.r < mr ? 0 : 2) !== 3 - q,
+      (t) => Math.max(Math.abs(t.c - mc), Math.abs(t.r - mr)) >= 3,
+      (t) => Math.max(Math.abs(t.c - mc), Math.abs(t.r - mr)) <= 2,
+      (t) => Math.abs(t.c - mc) <= 1 || Math.abs(t.r - mr) <= 1,
+      (t) => Math.abs(t.c - t.r) <= 1 || Math.abs(t.c + t.r - cfg.cols + 1) <= 1,
+    ];
+    let pick = Math.floor(Math.random() * pats.length);
+    if (pick === this.lastPattern) pick = (pick + 1) % pats.length;
+    this.lastPattern = pick;
+    for (const t of this.tiles.list) {
+      if (t.state === "solid" && pats[pick](t)) { t.state = "crack"; t.t = t.max = warn; }
+    }
+    this.events.push({ type: "pattern" });
+  }
+
+  /** Thin ice: a tile cracks the first time you step on it and breaks the second time. */
+  _updateWear(dt, cfg) {
+    for (const b of this._active()) {
+      if (b.z > 0) continue;
+      const t = this.tileAt(b.x, b.y);
+      if (t === b.tileOn) continue;
+      b.tileOn = t;
+      if (!t || t.state !== "solid") continue;
+      if (!t.worn) {
+        t.worn = true;
+        this.events.push({ type: "crack", x: t.x, y: t.y });
+      } else {
+        t.state = "crack";
+        t.t = t.max = cfg.crack_time;
+      }
+    }
+    const W = cfg.wear;
+    if (this.time > W.auto_after) {
+      this.wearT = (this.wearT ?? 0) - dt;
+      if (this.wearT <= 0) {
+        this.wearT = W.auto_every;
+        const solid = this.tiles.list.filter((t) => t.state === "solid");
+        const t = solid[Math.floor(Math.random() * solid.length)];
+        if (t && t.worn) { t.state = "crack"; t.t = t.max = cfg.crack_time * 2; } else if (t) t.worn = true;
+      }
+    }
+  }
+
+  /** Tidal Run: where the water has reached at time t (everything below this y is under). */
+  floodY(t) {
+    const F = this.level.flood, s = this.level.spawn;
+    return s.y + s.h + 60 - Math.max(0, t - F.delay) * F.speed;
+  }
+
+  /** A colour a renderer should paint this tile (painted, recalled, cracked ice), or null. */
+  tileTint(t) {
+    if (this.paint) {
+      const o = this.paint[t.i];
+      return o >= 0 ? this.level.team_colors[o] : null;
+    }
+    if (this.level.recall) {
+      const st = this.recallState(this.time);
+      if (st.phase === "show" || st.phase === "drop") return this.level.recall.colors[st.colors[t.i]];
+      return null;
+    }
+    if (t.worn) return this.level.theme.crack;
+    return null;
   }
 
   // ---------------------------------------------------------------- rules
@@ -1173,6 +1617,17 @@ export class World {
           this.events.push({ type: "finish", id: b.id, place: this.finishers.length, x: b.x, y: b.y });
         }
       }
+      if (L.flood) {
+        // The tide: anyone it catches is out.
+        const fy = this.floodY(this.time);
+        for (const b of this.bodies) {
+          if (b.finished || b.eliminated || this.external.has(b.id) || b.y <= fy) continue;
+          this.eliminate(b);
+          b.hidden = true;
+        }
+        if (!this.multiplayer && this.human?.eliminated) { this._end("eliminated"); return; }
+        if (this.bodies.every((b) => b.finished || b.eliminated)) { this._end("time"); return; }
+      }
       if (this.tutorial) {
         if (this.human && this.human.finished) this._end("finished");
       } else if (this.finishers.length >= this.qualify) {
@@ -1184,6 +1639,7 @@ export class World {
       }
       return;
     }
+    if (this.type === "hunt" || this.type === "team") { this._partyRules(); return; }
     const alive = this.aliveBodies();
     if (this.multiplayer) {
       // Keep going while any person is still in; end once nobody is left to watch for.
@@ -1201,7 +1657,14 @@ export class World {
     this.status = "ended";
     let qualified;
     if (this.type === "race") qualified = this.finishers.slice(0, this.qualify);
-    else qualified = this.aliveBodies().map((b) => b.id);
+    else if (this.game === "tag") qualified = this.bodies.filter((b) => b.tail && !b.eliminated).map((b) => b.id);
+    else if (this.game === "stars") {
+      // Everyone who reached the target, then the best of the rest.
+      const rest = this.bodies.filter((b) => !b.finished && !b.eliminated).sort((a, b) => b.score - a.score);
+      qualified = [...this.finishers, ...rest.slice(0, Math.max(0, this.qualify - this.finishers.length)).map((b) => b.id)];
+    } else if (this.type === "team") {
+      qualified = this.bodies.filter((b) => b.team !== this.loserTeam && !b.eliminated).map((b) => b.id);
+    } else qualified = this.aliveBodies().map((b) => b.id);
 
     if (this.qualify === 1 && qualified.length === 1) {
       this.bodies.find((b) => b.id === qualified[0]).crown = true;
@@ -1224,6 +1687,12 @@ export class World {
       const idx = this.finishers.indexOf(b.id);
       place = idx >= 0 ? idx + 1 : null;
       if (b.finished) time = b.finishTime;
+    } else if (this.game === "stars") {
+      const idx = this.finishers.indexOf(b.id);
+      place = idx >= 0 ? idx + 1 : null;
+      if (b.finished) time = b.finishTime;
+    } else if (this.type === "hunt" || this.type === "team") {
+      place = null;
     } else if (ok) {
       place = this.qualify === 1 ? 1 : null;
     } else {
@@ -1263,7 +1732,8 @@ function buildTiles(cfg) {
       const p = centre(c, r);
       const dist = Math.hypot(p.x - cx, p.y - cy);
       if (cfg.radius && dist > cfg.radius) continue;
-      const t = { c, r, x: p.x, y: p.y, state: "solid", t: 0, goneT: 0, ring: Math.round(dist / cfg.pitch) };
+      const t = { i: list.length, c, r, x: p.x, y: p.y, state: "solid", t: 0, goneT: 0, worn: false,
+        ring: Math.round(dist / cfg.pitch) };
       grid[r * cfg.cols + c] = t;
       list.push(t);
     }

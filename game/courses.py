@@ -1041,5 +1041,33 @@ LAGOON_LEAP = make(
     bot_pace=0.78,
 )
 
+TIDAL_RUN = make(
+    "tidal_run", "Tidal Run",
+    "The tide is coming in! A few seconds after the start the sea rises up the course behind "
+    "you. Keep ahead of the water: anyone it catches is out, so a fall near the back can end your race.",
+    theme(["#3fb6ff", "#e8fbff"], "#0fa3c9", "#fff4d6", "#ffe6a8", "#e0b066", "#ff5757", env="water"),
+    [start, (belt_sprint, {"title": "Surf belt"}), islands, (piston_plaza, {"title": "Wave pistons"}), stones,
+     (bouncer_field, {"n": 3, "title": "Buoy bounce", "color": "#ff5757"}), zigzag, (bumpers, {"title": "Rock pools"}),
+     (wind_path, {"title": "Sea breeze"}), cannon_alley, split_path, finish],
+    bot_pace=0.82,
+    # The water line starts at the back of the start area after `delay` seconds and
+    # moves up the course at `speed` px/s.
+    flood={"delay": 6, "speed": 100},
+)
+
+CROWN_SUMMIT = make(
+    "crown_summit", "Crown Summit",
+    "The final climb: the toughest sections of the show stacked into one long course in the "
+    "sky. The crown floats over the finish line: the first one to grab it wins the show!",
+    theme(["#5a7dff", "#ffe9f6"], "#8fb6ff", "#fff7d6", "#ffeaa8", "#c99a4a", "#ff5fa2", env="sky"),
+    [start, (beam_walk, {"title": "Summit beams"}), (blink_hops, {"color": "#ffd23f", "title": "Starlight hops"}),
+     (ice_rollers, {"title": "Avalanche"}), (gust_gauntlet, {"title": "Gale gauntlet"}), (wind_islands, {"title": "Gale islands"}),
+     (belt_bridges, {"title": "Cloud bridges"}), (piston_corridor, {"title": "Crusher corridor"}),
+     (disc_hops, {"title": "Royal turntables"}), (express_bridge, {"title": "Last stretch"}), finish],
+    bot_pace=0.85, crown_finish=True,
+    goal="Grab the crown at the top before anyone else!",
+)
+
 RACES = (SPIN_SPRINT, CONVEYOR_CANYON, BOUNCE_BAY, FROSTY_SLOPES, HAMMER_HALL, DRIFT_LIFTS,
-         GUSTY_GORGE, TURNTABLE_TRAIL, PISTON_PASS, NEON_NEXUS, SKY_SPIRES, LAGOON_LEAP)
+         GUSTY_GORGE, TURNTABLE_TRAIL, PISTON_PASS, NEON_NEXUS, SKY_SPIRES, LAGOON_LEAP, TIDAL_RUN)
+FINAL_RACES = (CROWN_SUMMIT,)

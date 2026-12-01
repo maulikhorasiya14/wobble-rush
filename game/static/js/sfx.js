@@ -456,6 +456,37 @@ export const sfx = {
     noise(0.08, { freq: 5000, type: "highpass", gain: 0.08 });
   },
 
+  // ---- party rounds
+  star: (v = 1) => {
+    if (!throttle("star", 40)) return;
+    const notesUp = v > 1 ? [1319, 1568, 2093, 2637] : [1568, 2093];
+    notesUp.forEach((f, i) => tone(f, f * 1.01, 0.14, { type: "triangle", gain: 0.07, delay: i * 0.05, wet: 0.4 }));
+    noise(0.2, { freq: 7000, type: "highpass", gain: 0.03, wet: 0.4 });
+  },
+  tagGrab: () => {
+    noise(0.18, { freq: 900, sweep: 3200, type: "bandpass", q: 1.4, gain: 0.18, wet: 0.1 });
+    tone(520, 1040, 0.12, { type: "triangle", gain: 0.09, wet: 0.2 });
+    voice("e", "a", 520, 680, 0.16, { gain: 0.09, delay: 0.05 });   // "hey!"
+  },
+  tagLost: () => {
+    tone(700, 350, 0.25, { type: "triangle", gain: 0.08, wet: 0.2 });
+    voice("a", "o", 500, 320, 0.25, { gain: 0.09 });                // "aww"
+  },
+  kick: () => { if (throttle("kick", 120)) { thump(110, 0.14, 0.3); noise(0.06, { freq: 1200, type: "bandpass", q: 1, gain: 0.12 }); } },
+  whistle: () => tone(2400, 2350, 0.45, { type: "sine", gain: 0.08, vibrato: 90, vibRate: 28, wet: 0.2 }),
+  goal: (ours = true) => {
+    duck(0.4, 1.6);
+    for (const f of [440, 554, 659]) tone(f, f * 1.01, 0.6, { type: "sawtooth", gain: 0.035, filter: 2200, wet: 0.35 });
+    if (ours) cheer(1.6, 0.11, 0.05);
+    else { [392, 330].forEach((f, i) => tone(f, f, 0.25, { type: "triangle", gain: 0.08, delay: 0.1 + i * 0.22, wet: 0.3 })); cheer(0.9, 0.05, 0.1); }
+  },
+  call: () => {
+    notes([784, 988, 1175], "square", 0.05, 0.08, 1.4, 0.35);
+    tone(1568, 1568, 0.35, { type: "triangle", gain: 0.08, delay: 0.24, wet: 0.4 });
+  },
+  pattern: () => { if (throttle("pattern", 300)) { tone(880, 1320, 0.18, { type: "square", gain: 0.03, filter: 2500, wet: 0.3 }); noise(0.25, { freq: 3000, type: "bandpass", q: 2, gain: 0.04, wet: 0.3 }); } },
+  drop: () => { noise(0.5, { freq: 900, sweep: 120, gain: 0.2, wet: 0.3 }); thump(60, 0.35, 0.25); },
+
   // ---- the show
   beep: (n = 1) => {
     const f = n === 3 ? 523 : n === 2 ? 587 : 659;

@@ -20,7 +20,7 @@ const DYNAMIC = {
   sliders: ["cx", "vx"],
   bumpers: ["pulse", "x", "y"],
   hammers: ["angle"],
-  bouncers: ["bx", "bz", "vx"],
+  bouncers: ["bx", "by", "bz", "vx"],
   zones: ["active", "angle", "fx", "fy"],
   pads: ["pulse"],
   pendulums: ["bx", "vx"],
@@ -41,11 +41,12 @@ const FLAGS = new Set(["active", "up", "broken", "known"]);
 const PREVIOUS = {
   spinners: [["angle", "pangle"]], sliders: [["cx", "pcx"]], pendulums: [["bx", "pbx"]],
   movers: [["cx", "pcx"]], discs: [["angle", "pangle"]], pistons: [["cx", "pcx"]],
-  hammers: [["angle", "pangle"]], bouncers: [["bx", "pbx"], ["bz", "pbz"]],
+  hammers: [["angle", "pangle"]], bouncers: [["bx", "pbx"], ["by", "pby"], ["bz", "pbz"]],
 };
 
-const BODY_NUM = ["x", "y", "z", "vx", "vy", "vz", "fx", "fy", "stun", "walk", "squash", "hitT", "fallT", "lives", "finishTime"];
-const BODY_FLAG = ["diving", "falling", "finished", "eliminated", "hidden", "sliding", "crown", "onGround", "onIce", "ballistic"];
+const BODY_NUM = ["x", "y", "z", "vx", "vy", "vz", "fx", "fy", "stun", "walk", "squash", "hitT", "fallT", "lives", "finishTime",
+  "score", "team", "immune"];
+const BODY_FLAG = ["diving", "falling", "finished", "eliminated", "hidden", "sliding", "crown", "onGround", "onIce", "ballistic", "tail"];
 const BLEND = new Set(["x", "y", "z", "walk", "fx", "fy", "fallT"]);
 const TILE_STATE = { solid: 0, crack: 1, gone: 2 };
 const TILE_NAME = ["solid", "crack", "gone"];
@@ -106,6 +107,13 @@ export function makeSnapshot(world, index, events) {
     m: world.meteors.map((m) => [r1(m.x), r1(m.y), m.r, r3(m.t), m.T]),
     lg: world.logs.map((l) => [l.id, r1(l.y), l.x0, l.x1, l.r, r3(l.rot), l.speed]),
     tl: tiles,
+    tw: world.tiles?.cfg.wear ? world.tiles.list.filter((t) => t.worn).map((t) => t.i) : undefined,
+    pt: world.paint ? Array.from(world.paint, (v) => v + 1).join("") : undefined,
+    st: world.stars.length ? world.stars.map((s) => [s.id, r1(s.x), r1(s.y), s.v]) : undefined,
+    ba: world.ball ? [r1(world.ball.x), r1(world.ball.y), r1(world.ball.vx), r1(world.ball.vy), r3(world.ball.rot), r3(world.ball.wait)] : undefined,
+    ts: world.teamScore.length ? world.teamScore : undefined,
+    ot: world.overtime ? 1 : undefined,
+    lt: world.loserTeam,
     f: world.finishers,
     res: world.result,
     ev: events,
@@ -241,6 +249,8 @@ export class Mirror {
         // Our own character moves here; take only the host's verdicts.
         const host = C;
         if (host.crown) b.crown = true;
+        // Scores, tails and teams are decided by the host.
+        b.score = host.score; b.tail = host.tail; b.team = host.team; b.immune = host.immune;
         if (host.finished && !b.finished) { b.finished = true; b.finishTime = host.finishTime; }
         if (host.eliminated && host.hidden && !b.eliminated) { b.eliminated = true; b.hidden = true; }
         return;
@@ -281,6 +291,22 @@ export class Mirror {
       return { id, x: bx, y: by, px: bx, py: by, vx, vy, r, rot: p ? lerp(p[6], rot, u) : rot, life: 1 };
     });
     w.meteors = near.m.map(([x, y, r, t, T]) => ({ x, y, r, t, T }));
+    w.stars = (near.st || []).map(([id, x, y, v]) => ({ id, x, y, v }));
+    if (w.ball && s1.ba) {
+      const a = s0.ba || s1.ba, c = s1.ba;
+      const jump = Math.abs(a[0] - c[0]) + Math.abs(a[1] - c[1]) > 200;
+      w.ball.x = w.ball.px = jump ? c[0] : lerp(a[0], c[0], u);
+      w.ball.y = w.ball.py = jump ? c[1] : lerp(a[1], c[1], u);
+      w.ball.vx = c[2]; w.ball.vy = c[3]; w.ball.rot = lerp(a[4], c[4], u); w.ball.wait = c[5];
+    }
+    if (s1.ts) w.teamScore = s1.ts;
+    w.overtime = !!s1.ot;
+    if (typeof s1.lt === "number") w.loserTeam = s1.lt;
+    if (w.paint && near.pt) for (let i = 0; i < w.paint.length; i++) w.paint[i] = near.pt.charCodeAt(i) - 49;
+    if (w.tiles && s0.tw) {
+      const worn = new Set(s0.tw);
+      for (const t of w.tiles.list) t.worn = worn.has(t.i);
+    }
     const oldLogs = new Map((s0.lg || []).map((l) => [l[0], l]));
     w.logs = (s1.lg || []).map(([id, y, x0, x1, r, rot, speed]) => {
       const p = oldLogs.get(id);

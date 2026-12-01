@@ -2,7 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#1b0f45">
   <title>Wobble Rush</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Ccircle cx=%2716%27 cy=%2718%27 r=%2712%27 fill=%27%23ff5fa2%27/%3E%3Ccircle cx=%2712%27 cy=%2716%27 r=%273%27 fill=%27white%27/%3E%3Ccircle cx=%2720%27 cy=%2716%27 r=%273%27 fill=%27white%27/%3E%3C/svg%3E">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
@@ -107,10 +110,13 @@
             <tr><td>Mouse</td><td>Look around (360&deg;), wheel to zoom</td></tr>
             <tr><td><kbd>F</kbd></td><td>Show / hide FPS counter</td></tr>
           </table>
+          <p class="muted">On a phone or tablet: hold it sideways, drag your left thumb to move,
+             drag on the right side to look, and tap JUMP / DIVE. Gamepads work too: A jumps,
+             B dives, Start pauses.</p>
           <h3>The show</h3>
           <p>Pick 3, 4 or 5 rounds. Each show picks random rounds: a race to open, then
-             random races and survival rounds, and one of three finals. Players who don't
-             qualify are knocked out. Last one standing in the final wins the crown.</p>
+             a random mix of races, survival and party rounds, and one of five finals.
+             Players who don't qualify are knocked out. Win the final to take the crown.</p>
           <h3>Multiplayer</h3>
           <p>Press <b>Multiplayer</b>, create a room and share its 4-letter code. Up to 20
              people can join with the same code. Fewer qualify each round until one
@@ -119,9 +125,21 @@
         <div>
           <h3>Rounds</h3>
           <ul class="rounds">
-            <li><b>Races</b> (9): reach the finish before the spots fill up. Round 1 is always a race.</li>
-            <li><b>Survival</b> (Tile Panic, Meteor Meadow, Blizzard Bluff): stay on until enough players fall.</li>
-            <li><b>Finals</b> (Spin Arena, Cannon Clash, Pinball Pit): last one standing wins the crown.</li>
+            <li><b>Races</b> (13): reach the finish before the spots fill up. Round 1 is always a race.
+                In Tidal Run the sea rises behind you, so don't fall behind.</li>
+            <li><b>Survival</b> (Tile Panic, Meteor Meadow, Blizzard Bluff, Pattern Panic, Bounce Blitz):
+                stay on until enough players fall.</li>
+            <li><b>Party rounds</b>:
+              <ul>
+                <li><b>Ribbon Rumble</b>: run or dive into a player with a ribbon tail to snatch it. Hold one when time runs out.</li>
+                <li><b>Star Scramble</b>: collect 10 stars first. Gold stars count 3.</li>
+                <li><b>Goal Rush</b>: two teams push a giant ball into the other team's goal.</li>
+                <li><b>Color Claim</b>: run over tiles to paint them your team's colour.</li>
+                <li><b>Color Recall</b>: remember where each colour was before the other tiles drop.</li>
+              </ul>
+              In team rounds, the team in last place is knocked out.</li>
+            <li><b>Finals</b>: Spin Arena, Cannon Clash, Pinball Pit and Crackle Pond (last one
+                standing wins), or Crown Summit (the first to grab the crown at the top wins).</li>
           </ul>
           <h3>Tips</h3>
           <ul>

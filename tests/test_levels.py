@@ -145,7 +145,8 @@ def test_every_round_in_the_pool_exists():
     assert len(POOL["race"]) >= 9 and len(POOL["survival"]) >= 3 and len(POOL["final"]) >= 3
     # Openers are races; finals are last-one-standing rounds.
     assert all(LEVELS[i]["type"] == "race" for i in POOL["opener"])
-    assert all(LEVELS[i]["type"] == "arena" for i in POOL["final"])
+    # Finals are last-one-standing arenas or tile floors, or a race where only the winner goes through.
+    assert all(LEVELS[i]["type"] in ("arena", "tiles", "race") for i in POOL["final"])
 
 
 @pytest.mark.parametrize("rounds", ROUND_OPTIONS)
@@ -173,13 +174,13 @@ def test_tutorial_has_a_dive_gap_and_tips():
 
 
 def test_races_each_have_their_own_character():
-    """Section types are spread out: none appears in more than three races (even
-    under another name), and every race has at least two sections no more than
-    one other race has."""
+    """Section types are spread out: none appears in more than four of the
+    fourteen races (even under another name), and every race has at least two
+    sections no more than one other race has."""
     from collections import Counter
     races = [lvl for lvl in race_levels() if lvl["id"] != "practice"]
     use = Counter(n for lvl in races for n in set(lvl["section_kinds"]) if n not in ("start", "finish"))
-    assert max(use.values()) <= 3, use.most_common(3)
+    assert max(use.values()) <= 4, use.most_common(3)
     for lvl in races:
         rare = [n for n in set(lvl["section_kinds"]) if use.get(n, 99) <= 2]
         assert len(rare) >= 2, (lvl["id"], rare)
@@ -193,7 +194,7 @@ def test_every_level_has_a_world():
     races = [lvl for lvl in race_levels() if lvl["id"] != "practice"]
     assert {lvl["theme"]["env"] for lvl in races} == set(ENVS)
     from collections import Counter
-    assert max(Counter(lvl["theme"]["env"] for lvl in races).values()) <= 2
+    assert max(Counter(lvl["theme"]["env"] for lvl in races).values()) <= 3
 
 
 def test_new_obstacles_are_used():
@@ -235,3 +236,121 @@ def test_finals_are_varied():
     rng = random.Random(3)
     finals = {make_show(3, rng)[-1]["level"] for _ in range(200)}
     assert finals == set(POOL["final"])
+
+
+# ---------------------------------------------------------------- party rounds
+
+PARTY_TYPES = ("hunt", "team", "logic")
+
+
+def test_party_pool_holds_every_party_round():
+    from game.levels import SLOTS
+    party = {lid for lid in SLOTS if LEVELS[lid]["type"] in PARTY_TYPES}
+    assert set(POOL["party"]) == party
+    assert {LEVELS[i]["type"] for i in party} == set(PARTY_TYPES), "a round of every party kind"
+    for lid in party:
+        assert LEVELS[lid]["category"] == LEVELS[lid]["type"]
+        assert lid not in POOL["opener"] and lid not in POOL["final"], "party rounds are middle rounds"
+        assert LEVELS[lid]["time_limit"] > 0
+
+
+def in_rect(r, x, y):
+    return r["x"] <= x <= r["x"] + r["w"] and r["y"] <= y <= r["y"] + r["h"]
+
+
+def tile_area(level):
+    t = level["tiles"]
+    return {"x": t["x"], "y": t["y"], "w": t["cols"] * t["pitch"], "h": t["rows"] * t["pitch"]}
+
+
+@pytest.mark.parametrize("level", [l for l in LEVELS.values() if l["type"] == "team"], ids=lambda l: l["id"])
+def test_team_rounds_have_colours_and_spawns_on_the_floor(level):
+    from game.levels import TEAM_COLORS
+    spawns = level["team_spawns"]
+    teams = level.get("teams") or 4  # paint rounds use 2-4 teams depending on the players left
+    assert len(spawns) >= teams
+    assert len(level["team_colors"]) >= teams and len(level["team_names"]) >= teams
+    assert len(set(level["team_colors"])) == len(level["team_colors"])
+    assert set(level["team_colors"]) <= set(TEAM_COLORS)
+    for s in spawns[:teams]:
+        corners = [(s["x"], s["y"]), (s["x"] + s["w"], s["y"]), (s["x"], s["y"] + s["h"]), (s["x"] + s["w"], s["y"] + s["h"])]
+        for x, y in corners:
+            if "tiles" in level:
+                assert in_rect(tile_area(level), x, y), (level["id"], s)
+            else:
+                assert on_floor(level, x, y), (level["id"], s)
+
+
+def test_goal_rush_pitch():
+    lvl = LEVELS["goal_rush"]
+    b = lvl["ball"]
+    field = lvl["floors"][0]
+    assert in_rect(field, b["x"], b["y"]), "the ball starts on the pitch"
+    left, right = b["goal_x"]
+    assert left < b["x"] < right, "the ball starts between the goals"
+    assert left == field["x"] and right == field["x"] + field["w"], "goals sit on the pitch ends"
+    lo, hi = b["mouth"]
+    assert field["y"] < lo < hi < field["y"] + field["h"]
+    assert hi - lo > 2 * b["r"], "the ball fits through the goal mouth"
+    # Each team starts in its own half.
+    mid = (left + right) / 2
+    s0, s1 = lvl["team_spawns"]
+    assert s0["x"] + s0["w"] <= mid <= s1["x"]
+
+
+def test_star_scramble_config():
+    lvl = LEVELS["star_scramble"]
+    s = lvl["stars"]
+    assert 0 < s["start"] <= s["max"], "the arena starts with stars, but no more than the cap"
+    assert s["every"] > 0 and 0 <= s["gold"] <= 0.5
+    assert all(0 < i < len(lvl["floors"]) for i in s["islands"]), "islands are real floors (0 is the plaza)"
+    # Enough stars come up in the time limit for the qualifiers to reach the target.
+    total = s["start"] + lvl["time_limit"] / s["every"]
+    assert total >= PLAYER_COUNT * s["target"]
+
+
+def test_color_recall_config():
+    lvl = LEVELS["color_recall"]
+    r = lvl["recall"]
+    assert len(r["colors"]) == len(r["names"]) == len(set(r["colors"]))
+    assert r["show_min"] <= r["show"] and min(r["blank"], r["call"], r["drop"], r["back"]) > 0
+    assert lvl["tiles"]["cols"] * lvl["tiles"]["rows"] >= 4 * len(r["colors"]), "each colour gets several tiles"
+
+
+def test_tidal_run_and_crown_summit():
+    tide = LEVELS["tidal_run"]["flood"]
+    assert tide["delay"] > 0 and tide["speed"] > 0
+    # A runner at full speed outpaces the tide comfortably; only stragglers get caught.
+    assert PHYSICS["max_speed"] > 2 * tide["speed"]
+    crown = LEVELS["crown_summit"]
+    assert crown["type"] == "race" and crown.get("crown_finish") is True
+    assert crown["id"] in POOL["final"] and crown["id"] not in POOL["race"]
+
+
+def test_make_show_mixes_in_party_rounds():
+    rng = random.Random(7)
+    seen = set()
+    for rounds in ROUND_OPTIONS:
+        cap = 2 if rounds >= 5 else 1
+        for _ in range(200):
+            plan = make_show(rounds, rng)
+            party = [r for r in plan if r["level"] in POOL["party"]]
+            assert len(party) <= cap
+            seen.update(r["level"] for r in party)
+    assert seen == set(POOL["party"]), "every party round comes up"
+
+
+@pytest.mark.parametrize("players", [4, 5, 6, 7, 9, 20])
+def test_team_rounds_only_with_enough_players(players):
+    from game.levels import TEAM_MIN_PLAYERS
+    rng = random.Random(players)
+    for rounds in (3, 4, 5):
+        if players < rounds + 1:
+            continue
+        for _ in range(200):
+            plan = make_show(rounds, rng, players=players)
+            entering = players
+            for r in plan:
+                if LEVELS[r["level"]]["type"] == "team":
+                    assert entering >= TEAM_MIN_PLAYERS, (players, plan)
+                entering = r["qualify"]

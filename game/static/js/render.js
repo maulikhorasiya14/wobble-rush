@@ -1,6 +1,23 @@
 // Draws a World onto the canvas: a tilted top-down view with simple 3D sides.
-export const VIEW_W = 960;
+// Screen-space units: always 600 tall, and as wide as the screen's shape needs
+// (960 on a 16:10 screen, wider on a phone, narrower on a 4:3 tablet), so the
+// picture fills the whole screen instead of sitting in a fixed box.
+export let VIEW_W = 960;
 export const VIEW_H = 600;
+
+/** Match the view units to the screen's width / height. */
+export function setViewAspect(aspect) {
+  if (!(aspect > 0)) return;
+  VIEW_W = Math.round(VIEW_H * Math.min(2.6, Math.max(0.75, aspect)));
+}
+
+// Space kept clear above and below the progress bar (view units), e.g. for the
+// on-screen buttons on touch screens.
+let barInset = 0, barTopInset = 0;
+export function setProgressBarInset(bottom, top = 0) {
+  barInset = Math.max(0, bottom || 0);
+  barTopInset = Math.max(0, top || 0);
+}
 
 const TAU = Math.PI * 2;
 
@@ -21,6 +38,7 @@ export class Renderer {
 
   resize() {
     this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    setViewAspect(this.canvas.clientWidth / this.canvas.clientHeight);
     this.canvas.width = VIEW_W * this.dpr;
     this.canvas.height = VIEW_H * this.dpr;
   }
@@ -131,14 +149,14 @@ export class Renderer {
       } });
     }
     for (const o of world.bouncers) {
-      items.push({ y: o.y, f: () => {
+      items.push({ y: o.by, f: () => {
         const ctx = this.ctx, k = Math.max(0.3, 1 - o.bz / 260);
         ctx.fillStyle = `rgba(0,0,0,${0.15 + 0.25 * k})`;
-        ctx.beginPath(); ctx.ellipse(o.bx, o.y + 4, o.r * k, o.r * 0.5 * k, 0, 0, TAU); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(o.bx, o.by + 4, o.r * k, o.r * 0.5 * k, 0, 0, TAU); ctx.fill();
         ctx.fillStyle = o.color || "#ff8c42";
-        ctx.beginPath(); ctx.arc(o.bx, o.y - o.r * 0.6 - o.bz * 0.6, o.r, 0, TAU); ctx.fill();
+        ctx.beginPath(); ctx.arc(o.bx, o.by - o.r * 0.6 - o.bz * 0.6, o.r, 0, TAU); ctx.fill();
         ctx.strokeStyle = "rgba(255,255,255,0.6)"; ctx.lineWidth = 5;
-        ctx.beginPath(); ctx.arc(o.bx, o.y - o.r * 0.6 - o.bz * 0.6, o.r * 0.65, -2.4, -0.8); ctx.stroke();
+        ctx.beginPath(); ctx.arc(o.bx, o.by - o.r * 0.6 - o.bz * 0.6, o.r * 0.65, -2.4, -0.8); ctx.stroke();
       } });
     }
     for (const d of world.doors) if (!d.broken) items.push({ y: d.y + d.h, f: () => this._drawDoor(d) });
@@ -268,6 +286,8 @@ export class Renderer {
         continue;
       }
       let top = t.ring % 2 ? th.floorA : th.floorB;
+      const tint = world.tileTint(t);
+      if (tint) top = world.paint ? mix(top, tint, 0.85) : tint;
       if (t.state === "crack") {
         const k = 1 - t.t / (t.max || cfg.crack_time);
         x += (Math.random() - 0.5) * 3 * k;
@@ -396,6 +416,32 @@ export class Renderer {
       ctx.lineWidth = 3;
       ctx.stroke();
     }
+    for (const st of world.stars) {
+      star(ctx, st.x, st.y - 16 + Math.sin(world.clock * 3 + st.id) * 4, st.v > 1 ? 18 : 13, st.v > 1 ? "#ffb300" : "#ffe066");
+    }
+    if (world.ball) {
+      const B = world.ball, cfg = world.level.ball;
+      cfg.goal_x.forEach((gx, i) => {
+        ctx.fillStyle = world.level.team_colors[i];
+        ctx.fillRect(gx - 6, cfg.mouth[0] - 6, 12, 12);
+        ctx.fillRect(gx - 6, cfg.mouth[1] - 6, 12, 12);
+        ctx.fillStyle = "rgba(255,255,255,0.25)";
+        ctx.fillRect(i === 0 ? gx - 80 : gx, cfg.mouth[0], 80, cfg.mouth[1] - cfg.mouth[0]);
+      });
+      ctx.fillStyle = "rgba(0,0,0,0.25)";
+      ctx.beginPath(); ctx.ellipse(B.x, B.y + 6, B.r, B.r * 0.5, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath(); ctx.arc(B.x, B.y - B.r * 0.5, B.r, 0, TAU); ctx.fill();
+      ctx.strokeStyle = "#5b8cff"; ctx.lineWidth = 4; ctx.stroke();
+    }
+    if (world.level.flood) {
+      const fy = world.floodY(world.time), L = world.level;
+      ctx.fillStyle = "rgba(15,163,201,0.75)";
+      ctx.fillRect(-200, fy, L.bounds.w + 400, L.spawn.y + L.spawn.h + 600 - fy);
+      ctx.fillStyle = "rgba(255,255,255,0.8)";
+      ctx.fillRect(-200, fy - 4, L.bounds.w + 400, 8);
+    }
+    if (world.level.crown_finish) crown(ctx, world.level.bounds.w / 2, world.level.finish_y - 30);
     for (const p of world.popups) {
       ctx.fillStyle = p.rise > 0.5 ? "#ff8c42" : "rgba(42,27,94,0.3)";
       ctx.fillRect(p.x, p.y - p.rise * 20, p.w, p.h);
@@ -683,6 +729,23 @@ export class Renderer {
       ctx.beginPath();
       ctx.ellipse(b.x, b.y + 2, r * (1 - h * 0.4), r * 0.45 * (1 - h * 0.4), 0, 0, TAU);
       ctx.fill();
+      if (b.team >= 0 && world.level.team_colors) {
+        ctx.strokeStyle = world.level.team_colors[b.team];
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.ellipse(b.x, b.y + 2, r * 1.15, r * 0.55, 0, 0, TAU);
+        ctx.stroke();
+      }
+    }
+    if (b.tail && !b.falling) {
+      // The ribbon tail, fluttering behind.
+      const w = Math.sin(world.clock * 10 + b.walk) * 5;
+      ctx.strokeStyle = "#ffd23f";
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(b.x, b.y - r - b.z);
+      ctx.quadraticCurveTo(b.x - b.fx * 18 + w, b.y - r - b.z - b.fy * 18, b.x - b.fx * 32 - w, b.y - r * 0.6 - b.z - b.fy * 30);
+      ctx.stroke();
     }
 
     let sx = 1, sy = 1;
@@ -759,11 +822,11 @@ export class Renderer {
   }
 }
 
-/** Vertical race-progress bar on the right edge (screen space, 960x600 units). */
+/** Vertical race-progress bar on the right edge (screen space, VIEW_W x 600 units). */
 export function drawProgressBar(ctx, world, followId) {
   const L = world.level;
   if (!world.bodies.some((b) => b.isHuman)) return; // the menu's bot race doesn't need it
-  const x = VIEW_W - 34, top = 90, bottom = VIEW_H - 40;
+  const x = VIEW_W - 34, top = 90 + barTopInset, bottom = Math.max(top + 120, VIEW_H - 40 - barInset);
   const start = L.spawn.y + L.spawn.h / 2, end = L.finish_y;
   const toY = (y) => bottom - ((start - y) / (start - end)) * (bottom - top);
   ctx.fillStyle = "rgba(29,20,51,0.45)";

@@ -33,14 +33,15 @@ html, body {
 
 body { display: grid; place-items: center; }
 
+/* The game fills the whole screen, whatever its shape. Sizes inside are in em,
+   and the font size follows the screen, so everything scales with it. */
 #app {
   position: relative;
-  width: min(100vw, 160vh);
-  aspect-ratio: 960 / 600;
-  max-height: 100vh;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;   /* phones: the visible height, without the browser bars */
   overflow: hidden;
-  border-radius: 12px;
-  font-size: clamp(11px, min(1.6vw, 2.6vh), 18px);
+  font-size: clamp(11px, min(1.6vw, 2.6vh), 22px);
   user-select: none;
 }
 
@@ -290,6 +291,9 @@ kbd {
 }
 .badge.survival { background: var(--mint); color: var(--ink); box-shadow: 0 0.25em 0 var(--mint-dark); }
 .badge.final { background: var(--yellow); color: var(--ink); box-shadow: 0 0.25em 0 var(--yellow-dark); }
+.badge.hunt { background: #ff8c42; color: #fff; box-shadow: 0 0.25em 0 #b85a1a; }
+.badge.team { background: #5b8cff; color: #fff; box-shadow: 0 0.25em 0 #2d55c2; }
+.badge.logic { background: #b47cff; color: #fff; box-shadow: 0 0.25em 0 #7a45c9; }
 
 .mega {
   font-size: 4.6em; line-height: 1; margin: 0.1em 0 0.05em; color: #fff;
@@ -658,6 +662,9 @@ kbd {
 }
 .round-card.survival { border-top-color: var(--mint); }
 .round-card.final { border-top-color: var(--yellow); }
+.round-card.hunt { border-top-color: #ff8c42; }
+.round-card.team { border-top-color: #5b8cff; }
+.round-card.logic { border-top-color: #b47cff; }
 .round-card b { font-size: 1.05em; }
 .round-card p { margin: 0.3em 0 0; font-size: 0.82em; color: #5d5280; line-height: 1.35; }
 .round-card small { display: block; margin-top: 0.3em; color: var(--pink-dark); font-weight: 600; }
@@ -676,3 +683,59 @@ kbd {
 /* ---------- a touch more life on the menu ---------- */
 .btn.side:hover i { transform: rotate(-12deg) scale(1.12); }
 .btn.side i { transition: transform 0.15s; }
+
+/* ---- Phones and tablets ---- */
+html, body { overscroll-behavior: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+
+/* Held upright: a full-screen "turn sideways" card instead of a thin strip. */
+#small-note.rotate {
+  inset: 0; display: grid; place-items: center; padding: 2em;
+  background: #1b0f45; color: #fff; font-size: 20px;
+}
+
+/* On-screen controls (touch.js). They cover the whole screen, side bars too,
+   so thumbs can rest where the game picture doesn't reach. */
+#touch {
+  position: fixed; inset: 0; z-index: 50; touch-action: none;
+  user-select: none; -webkit-user-select: none; font-family: var(--font);
+}
+#touch .t-stick {
+  position: fixed; width: 132px; height: 132px; margin: -66px 0 0 -66px; border-radius: 50%;
+  background: rgba(255,255,255,0.16); border: 3px solid rgba(255,255,255,0.55); pointer-events: none;
+}
+#touch .t-knob {
+  position: absolute; left: 50%; top: 50%; width: 60px; height: 60px; margin: -30px 0 0 -30px;
+  border-radius: 50%; background: rgba(255,255,255,0.85); box-shadow: 0 3px 8px rgba(0,0,0,0.35);
+}
+#touch .t-btn {
+  position: fixed; border-radius: 50%; border: 3px solid rgba(255,255,255,0.8);
+  font: 700 15px var(--font); letter-spacing: 0.04em; color: var(--ink);
+  box-shadow: 0 4px 0 rgba(0,0,0,0.25); touch-action: none;
+}
+#touch .t-btn:active { transform: translateY(3px); box-shadow: 0 1px 0 rgba(0,0,0,0.25); }
+#touch .t-jump {
+  right: max(24px, env(safe-area-inset-right)); bottom: max(28px, env(safe-area-inset-bottom));
+  width: 92px; height: 92px; background: rgba(255,210,63,0.92);
+}
+#touch .t-dive {
+  right: calc(max(24px, env(safe-area-inset-right)) + 104px); bottom: max(22px, env(safe-area-inset-bottom));
+  width: 70px; height: 70px; background: rgba(255,79,160,0.9); color: #fff;
+}
+#touch .t-top {
+  position: fixed; top: max(8px, env(safe-area-inset-top)); right: max(8px, env(safe-area-inset-right));
+  display: flex; gap: 8px;
+}
+#touch .t-small {
+  min-width: 44px; height: 44px; border-radius: 12px; border: 2px solid rgba(255,255,255,0.6);
+  background: rgba(42,27,94,0.75); color: #fff; font: 700 18px var(--font); touch-action: none;
+}
+#touch .t-watch {
+  position: fixed; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+  display: flex; align-items: center; gap: 10px; color: #fff; font: 600 15px var(--font);
+  text-shadow: 0 1px 3px rgba(0,0,0,0.6);
+}
+#touch.no-move .t-jump, #touch.no-move .t-dive, #touch.no-move .t-stick { display: none; }
+/* The keyboard reminder means nothing while you're on touch controls. */
+body.touch-play #hud-keys, body.touch-play #look-hint { display: none; }
+/* Make room for the pause and full-screen buttons in the top-right corner. */
+body.touch-play .hud-right { right: max(7%, 116px); }

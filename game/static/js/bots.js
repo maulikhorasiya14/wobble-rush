@@ -72,6 +72,15 @@ export function botIntent(b, w, dt) {
     it.jump = true;
     return it;
   }
+  if (br.diveBall && b.z <= 0 && !b.diving) { br.diveBall = false; it.dive = true; return it; }
+  // Tag: dive at a tail holder who's just out of reach.
+  if (w.game === "tag" && !b.tail && b.z <= 0 && !b.diving) {
+    for (const h of w.bodies) {
+      if (!h.tail || h.immune > 0 || h.eliminated || h.falling) continue;
+      const dx = h.x - b.x, dy = h.y - b.y, d = Math.hypot(dx, dy);
+      if (d > 30 && d < 80 && (dx * b.fx + dy * b.fy) / d > 0.85 && Math.random() < 0.3 + br.skill * 0.5) { it.dive = true; return it; }
+    }
+  }
   if (b.z <= 0 && !b.diving) {
     const bar = spinnerThreat(b, w, br);
     if (bar && L.bot_hesitation && !br.engaged) {
@@ -116,6 +125,11 @@ function trackStuck(b, w, br, dt) {
 
 function goalPoint(b, w, br) {
   const L = w.level;
+  if (w.game === "tag") return tagGoal(b, w, br);
+  if (w.game === "stars") return starGoal(b, w, br);
+  if (w.game === "ball") return ballGoal(b, w, br);
+  if (w.game === "paint") return paintGoal(b, w, br);
+  if (w.game === "recall") return recallGoal(b, w, br);
   if (w.type === "race") {
     // Trust tiles: once a safe tile in the next row up is known, head straight for it.
     if (w.ghosts.length) {
@@ -160,6 +174,133 @@ function goalPoint(b, w, br) {
   return { x: gx, y: gy };
 }
 
+// ---- party rounds
+
+function others(b, w) {
+  return w.bodies.filter((o) => o !== b && !o.eliminated && !o.hidden && !o.falling);
+}
+
+/** Keep a point on the arena (away from the edge). */
+function inArena(w, x, y, k = 0.72) {
+  const A = w.level.arena;
+  if (!A) return { x, y };
+  const dx = x - A.x, dy = y - A.y, d = Math.hypot(dx, dy), max = w.arenaR * k;
+  return d <= max ? { x, y } : { x: A.x + (dx / d) * max, y: A.y + (dy / d) * max };
+}
+
+function tagGoal(b, w, br) {
+  const os = others(b, w);
+  if (b.tail) {
+    // Run away from whoever is closing in, curving round the arena.
+    let fx = 0, fy = 0;
+    for (const o of os) {
+      if (o.tail) continue;
+      const dx = b.x - o.x, dy = b.y - o.y, d = Math.hypot(dx, dy) || 1;
+      if (d < 280) { fx += (dx / d) * (280 - d); fy += (dy / d) * (280 - d); }
+    }
+    const A = w.level.arena;
+    if (!fx && !fy) {
+      br.angPref += 0.05;
+      return inArena(w, A.x + Math.cos(br.angPref) * w.arenaR * 0.5, A.y + Math.sin(br.angPref) * w.arenaR * 0.5);
+    }
+    // Sideways a little, so we circle instead of running straight off the edge.
+    const n = Math.hypot(fx, fy);
+    const side = br.offset > 0 ? 1 : -1;
+    const ux = fx / n - (fy / n) * 0.6 * side, uy = fy / n + (fx / n) * 0.6 * side;
+    return inArena(w, b.x + ux * 140, b.y + uy * 140, 0.75);
+  }
+  let best = null, bd = Infinity;
+  for (const o of os) {
+    if (!o.tail) continue;
+    const d = Math.hypot(o.x - b.x, o.y - b.y) + (o.immune > 0 ? 150 : 0);
+    if (d < bd) { bd = d; best = o; }
+  }
+  if (!best) return { x: w.level.arena.x, y: w.level.arena.y };
+  const lead = Math.min(0.5, bd / 400) * (0.4 + br.skill);
+  return inArena(w, best.x + best.vx * lead, best.y + best.vy * lead, 0.9);
+}
+
+function starGoal(b, w, br) {
+  if (b.finished) return { x: b.x, y: b.y, hold: true };
+  const os = others(b, w);
+  let best = null, bs = Infinity;
+  for (const st of w.stars) {
+    const d = Math.hypot(st.x - b.x, st.y - b.y);
+    let crowd = 0;
+    for (const o of os) if (Math.hypot(o.x - st.x, o.y - st.y) < d * 0.7) crowd++;
+    const score = d + crowd * 90 - st.v * 70 + (st.id === br.star ? -60 : 0);
+    if (score < bs) { bs = score; best = st; }
+  }
+  if (!best) return { x: w.level.bounds.w / 2 + br.offset * 80, y: w.level.bounds.h / 2 };
+  br.star = best.id;
+  return { x: best.x, y: best.y };
+}
+
+function ballGoal(b, w, br) {
+  const B = w.ball, cfg = w.level.ball, R = w.R;
+  const midY = (cfg.mouth[0] + cfg.mouth[1]) / 2;
+  const attackRight = b.team === 0;
+  const ex = attackRight ? cfg.goal_x[1] + 60 : cfg.goal_x[0] - 60;
+  const ox = attackRight ? cfg.goal_x[0] : cfg.goal_x[1];
+  // Some players hang back and guard their goal while the ball is far away.
+  const ballOurHalf = attackRight ? B.x < (cfg.goal_x[0] + cfg.goal_x[1]) / 2 : B.x > (cfg.goal_x[0] + cfg.goal_x[1]) / 2;
+  if (br.offset < -0.72 && !ballOurHalf) {
+    return { x: ox + (B.x - ox) * 0.25, y: midY + (B.y - midY) * 0.5 };
+  }
+  let ux = ex - B.x, uy = midY - B.y;
+  const n = Math.hypot(ux, uy) || 1;
+  ux /= n; uy /= n;
+  const back = B.r + R + 10;
+  const sx = B.x - ux * back, sy = B.y - uy * back;          // the spot to push from
+  const along = (b.x - B.x) * ux + (b.y - B.y) * uy;          // < 0: we're behind the ball
+  if (along < -B.r * 0.4 && Math.hypot(b.x - sx, b.y - sy) < B.r) {
+    // Lined up behind it: run it toward their goal (and dive at it when close to the goal).
+    if (Math.abs(ex - B.x) < 380 && Math.random() < 0.08 * (0.5 + br.skill)) br.diveBall = true;
+    return { x: B.x + ux * 60, y: B.y + uy * 60 };
+  }
+  if (along > -B.r * 0.4) {
+    // We're on the wrong side: go round the ball, not through it.
+    const px = -uy, py = ux, side = ((b.x - B.x) * px + (b.y - B.y) * py) >= 0 ? 1 : -1;
+    return { x: B.x + px * side * (B.r + R + 30) - ux * B.r * 0.5, y: B.y + py * side * (B.r + R + 30) - uy * B.r * 0.5 };
+  }
+  return { x: sx, y: sy };
+}
+
+function paintGoal(b, w, br) {
+  const t = br.target;
+  if (!t || w.paint[t.i] === b.team || Math.hypot(t.x - b.x, t.y - b.y) < 20 || Math.random() < 0.02) {
+    let best = null, bs = Infinity;
+    for (const q of w.tiles.list) {
+      if (w.paint[q.i] === b.team) continue;
+      const d = Math.hypot(q.x - b.x, q.y - b.y);
+      if (d > 320 || d < 30) continue;
+      const score = d + Math.random() * 90 - (w.paint[q.i] >= 0 ? 25 : 0);
+      if (score < bs) { bs = score; best = q; }
+    }
+    br.target = best || w.tiles.list[Math.floor(Math.random() * w.tiles.list.length)];
+  }
+  return { x: br.target.x, y: br.target.y };
+}
+
+function recallGoal(b, w, br) {
+  const st = w.recallState(w.time);
+  if (st.phase === "call" || st.phase === "drop") {
+    if (br.recallCycle !== st.cycle) {
+      br.recallCycle = st.cycle;
+      // Better players remember more often; the rest guess.
+      const remember = Math.random() < 0.3 + br.skill * 0.6;
+      const pool = w.tiles.list.filter((t) => !remember || st.colors[t.i] === st.called);
+      pool.sort((a, c) => Math.hypot(a.x - b.x, a.y - b.y) - Math.hypot(c.x - b.x, c.y - b.y));
+      br.target = pool[Math.floor(Math.random() * Math.min(3, pool.length))];
+    }
+    if (br.target) return { x: br.target.x, y: br.target.y, hold: Math.hypot(br.target.x - b.x, br.target.y - b.y) < 12 };
+  }
+  br.target = null;
+  const cx = w.tiles.cx, cy = w.tiles.cy;
+  if (Math.hypot(b.x - cx, b.y - cy) > 230) return { x: cx + br.offset * 100, y: cy };
+  return { x: b.x, y: b.y, hold: true };
+}
+
 function pickTile(b, w) {
   const cfg = w.tiles.cfg;
   const cx = w.tiles.cx, cy = w.tiles.cy;
@@ -187,7 +328,7 @@ function pickTile(b, w) {
     for (const o of others) if (Math.hypot(o.x - t.x, o.y - t.y) < 100) crowd++;
     const forward = ((t.x - b.x) * b.vx + (t.y - b.y) * b.vy) / (d * sp);
     const score = n * 0.5 + forward * 0.3 - d / 60 - Math.hypot(t.x - cx, t.y - cy) / 220
-      - crowd * 0.9 - blocked * 2 + Math.random() * 0.4;
+      - crowd * 0.9 - blocked * 2 + Math.random() * 0.4 - (t.worn ? 1.6 : 0);
     if (score > bestScore) { bestScore = score; best = t; }
   }
   return best;

@@ -4,7 +4,7 @@
 // World coordinates are pixels on a ground plane (x, y) plus a height z.
 // Three.js space: X = x * S, Y = z * S (up), Z = y * S.  The course runs toward -Z.
 import * as THREE from "../vendor/three/three.module.min.js";
-import { drawProgressBar } from "./render.js";
+import { drawProgressBar, setViewAspect, VIEW_W, VIEW_H } from "./render.js";
 import { buildScenery, envOf } from "./scenery.js";
 
 const S = 1 / 20;          // world pixels -> scene units
@@ -17,6 +17,7 @@ const tmpQ = new THREE.Quaternion();
 const tmpM = new THREE.Matrix4();
 const tmpS = new THREE.Vector3();
 const tmpE = new THREE.Euler();
+const tmpCol = new THREE.Color();
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -669,6 +670,27 @@ class Particles {
   }
 }
 
+/** A big golden crown (Crown Summit's prize). */
+function makeCrown(size = 1) {
+  const g = new THREE.Group();
+  const gold = new THREE.MeshPhysicalMaterial({ color: 0xffc928, metalness: 0.6, roughness: 0.25, clearcoat: 1, emissive: 0x6a4800, emissiveIntensity: 0.4 });
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(size, size, size * 0.5, 32, 1, true), gold);
+  band.material.side = THREE.DoubleSide;
+  g.add(band);
+  const gems = [0xff5fa2, 0x5b8cff, 0x3ddc97, 0xff5757, 0xb47cff];
+  for (let k = 0; k < 5; k++) {
+    const a = (k / 5) * TAU;
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(size * 0.28, size * 0.75, 12), gold);
+    spike.position.set(Math.cos(a) * size, size * 0.6, Math.sin(a) * size);
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(size * 0.12, 12, 8), gold);
+    ball.position.set(Math.cos(a) * size, size * 1.0, Math.sin(a) * size);
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(size * 0.14), new THREE.MeshStandardMaterial({ color: gems[k], emissive: gems[k], emissiveIntensity: 0.6 }));
+    gem.position.set(Math.cos(a) * size * 1.01, 0, Math.sin(a) * size * 1.01);
+    g.add(spike, ball, gem);
+  }
+  return g;
+}
+
 // ---------------------------------------------------------------- sky
 
 function makeSky(theme) {
@@ -759,8 +781,9 @@ export class Renderer3D {
     this.camera.updateProjectionMatrix();
     if (this.overlay) {
       const dpr = Math.min(2, window.devicePixelRatio || 1);
-      this.overlay.width = 960 * dpr;
-      this.overlay.height = 600 * dpr;
+      setViewAspect(w / h);
+      this.overlay.width = Math.round(VIEW_W * dpr);
+      this.overlay.height = VIEW_H * dpr;
       this.odpr = dpr;
     }
   }
@@ -770,6 +793,7 @@ export class Renderer3D {
     this.mode = mode;
     this.modeT = 0;
     this.camYaw = 0;
+    this._facedFor = null;
     this.camPitch = 0.42;
     this.blend = 0;
     this.blendFromPos.copy(this.camPos);
@@ -837,6 +861,11 @@ export class Renderer3D {
     this.hammerViews = [];
     this.blinkViews = [];
     this.bouncerViews = [];
+    this.starViews = [];
+    this._starGeo = null;
+    this.ballView = null;
+    this.flood = null;
+    this.crown = null;
     this.doorMats = null;
 
     const sky = this._own(makeSky(th));
@@ -914,7 +943,9 @@ export class Renderer3D {
       c.anim.yaw = Math.atan2(-b.fx, -b.fy);
       scene.add(c.root, c.shadow);
       this.chars.set(b.id, c);
+      this._decorateCharacter(world, b, c);
     }
+    this._buildParty(world, th);
 
     this.particles = new Particles(scene);
     this._own(this.particles.puffs);
@@ -936,6 +967,7 @@ export class Renderer3D {
     // Characters and rolling balls set their own visibility each frame (see _inSight).
     const skip = new Set([this.sky, this.sea, this.particles?.puffs, this.particles?.conf, ...this.rollerViews,
       this.scenery?.backdrop, ...this.bouncerViews.map((v) => v.g), ...this.blinkViews.map((v) => v.m),
+      this.flood?.water, this.flood?.foam,
       ...this.doorViews.map((v) => v.m), ...this.ghostViews.map((v) => v.m)]);
     for (const c of this.chars.values()) { skip.add(c.root); skip.add(c.shadow); }
     const add = (o, moving) => {
@@ -1109,6 +1141,12 @@ export class Renderer3D {
     banner.position.set(((x0 + x1) / 2) * S, 6.4, fy * S);
     banner.castShadow = true;
     this.static.add(this._own(banner));
+    if (L.crown_finish) {
+      // Crown Summit: a giant spinning crown floats over the finish line.
+      this.crown = makeCrown(2.2);
+      this.crown.position.set(((x0 + x1) / 2) * S, 3.6, (fy - 10) * S);
+      this.scene.add(this._own(this.crown));
+    }
   }
 
   _buildSpinner(s, th) {
@@ -1624,14 +1662,15 @@ export class Renderer3D {
     world.bouncers.forEach((o, i) => {
       const v = this.bouncerViews[i];
       const x = lerp(o.pbx ?? o.bx, o.bx, alpha), z = lerp(o.pbz ?? o.bz, o.bz, alpha);
-      const show = this._inSight(x, o.y);
+      const yy = lerp(o.pby ?? o.by, o.by, alpha);
+      const show = this._inSight(x, yy);
       v.g.visible = v.spot.visible = show;
       if (!show) return;
       const squash = z < 6 ? 1 - (6 - z) / 6 * 0.22 : 1;
-      v.g.position.set(x * S, (z + o.r * squash) * S, o.y * S);
+      v.g.position.set(x * S, (z + o.r * squash) * S, yy * S);
       v.ball.scale.set(2 - squash, squash, 2 - squash);
       v.ball.rotation.z = -x * S / (o.r * S);
-      v.spot.position.set(x * S, 0.04, o.y * S);
+      v.spot.position.set(x * S, 0.04, yy * S);
       const k = Math.max(0.25, 1 - z / (o.height || 200));
       v.spot.scale.setScalar(k);
       v.spot.material.opacity = 0.12 + 0.35 * k;
@@ -1639,6 +1678,174 @@ export class Renderer3D {
     world.bumpers.forEach((b, i) => {
       if (b.orbit) this.bumpers[i].g.position.set(b.x * S, 0, b.y * S);
     });
+    this._syncParty(world, alpha, clock, dt);
+  }
+
+  // ---- party rounds: team rings, tails, stars, the ball, the tide, the crown
+
+  _decorateCharacter(world, b, c) {
+    if (b.team >= 0 && world.level.team_colors) {
+      const col = new THREE.Color(world.level.team_colors[b.team]);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.12, 8, 32),
+        new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.6 }));
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.08;
+      // A little team flag on the head.
+      const flag = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.32, 0.04), new THREE.MeshStandardMaterial({ color: col }));
+      flag.position.set(0.25, BODY_H + 0.55, 0);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.7, 6), new THREE.MeshStandardMaterial({ color: 0xffffff }));
+      pole.position.set(0, BODY_H + 0.4, 0);
+      c.root.add(this._own(ring), this._own(pole), this._own(flag));
+    }
+    if (world.game === "tag") {
+      // The ribbon tail: a bow on the back with two streamers.
+      const tail = new THREE.Group();
+      const mat = new THREE.MeshStandardMaterial({ color: 0xffd23f, emissive: 0xffa000, emissiveIntensity: 0.5, side: THREE.DoubleSide });
+      const knot = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 8), mat);
+      tail.add(knot);
+      const streamers = [];
+      for (const sx of [-1, 1]) {
+        const st = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 1.9), mat);
+        st.geometry.translate(0, -0.95, 0);
+        st.position.x = sx * 0.08;
+        st.rotation.z = sx * 0.25;
+        tail.add(st);
+        streamers.push(st);
+      }
+      tail.position.set(0, BODY_H * 0.62, 0.62);
+      // ...and a spinning gold star over the head, so holders stand out from any angle.
+      const mark = new THREE.Mesh(new THREE.ExtrudeGeometry(starShape(0.32), { depth: 0.08, bevelEnabled: false }), mat);
+      mark.geometry.center();
+      mark.position.y = BODY_H + 0.75;
+      c.root.add(this._own(tail), this._own(mark));
+      c.tail = { g: tail, streamers, mark };
+    }
+  }
+
+  _buildParty(world, th) {
+    const L = world.level;
+    if (world.ball) {
+      const tex = canvasTexture(256, 128, (g, w, h) => {
+        g.fillStyle = "#ffffff";
+        g.fillRect(0, 0, w, h);
+        const cols = ["#ff5fa2", "#5b8cff", "#ffd23f", "#3ddc97"];
+        for (let i = 0; i < 8; i++) { g.fillStyle = cols[i % 4]; g.beginPath(); g.arc((i + 0.5) * w / 8, (i % 2 ? 0.3 : 0.7) * h, 14, 0, TAU); g.fill(); }
+      }, { repeat: false });
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(world.ball.r * S, 40, 24),
+        new THREE.MeshPhysicalMaterial({ map: tex, roughness: 0.25, clearcoat: 1 }));
+      ball.castShadow = true;
+      this.scene.add(this._own(ball));
+      this.ballView = ball;
+      // Goal frames in each team's colour, and the halfway line.
+      const cfg = L.ball;
+      cfg.goal_x.forEach((gx, i) => {
+        const team = i === 0 ? 0 : 1;   // the left goal is Red's, the right one Blue's
+        const mat = new THREE.MeshPhysicalMaterial({ color: L.team_colors[team], roughness: 0.3, clearcoat: 1 });
+        const g = new THREE.Group();
+        for (const y of cfg.mouth) {
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 5, 16), mat);
+          post.position.set(gx * S, 2.5, y * S);
+          post.castShadow = true;
+          g.add(post);
+        }
+        const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, (cfg.mouth[1] - cfg.mouth[0]) * S, 16), mat);
+        bar.rotation.x = Math.PI / 2;
+        bar.position.set(gx * S, 5, ((cfg.mouth[0] + cfg.mouth[1]) / 2) * S);
+        g.add(bar);
+        const net = new THREE.Mesh(new THREE.PlaneGeometry(4.2, (cfg.mouth[1] - cfg.mouth[0]) * S),
+          new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.25, side: THREE.DoubleSide, wireframe: true }));
+        net.rotation.y = Math.PI / 2;
+        net.rotation.z = Math.PI / 2;
+        net.position.set((gx + (i === 0 ? -60 : 60)) * S, 2.5, ((cfg.mouth[0] + cfg.mouth[1]) / 2) * S);
+        g.add(net);
+        this.scene.add(this._own(g));
+      });
+      const line = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 600 * S), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7 }));
+      line.rotation.x = -Math.PI / 2;
+      line.position.set(((cfg.goal_x[0] + cfg.goal_x[1]) / 2) * S, 0.03, cfg.y * S);
+      const circle = new THREE.Mesh(new THREE.RingGeometry(6, 6.4, 48), line.material);
+      circle.rotation.x = -Math.PI / 2;
+      circle.position.set(cfg.x * S, 0.03, cfg.y * S);
+      this.scene.add(this._own(line), this._own(circle));
+    }
+    if (L.flood) {
+      const W = L.bounds.w * S + 120;
+      const tex = seaTexture(th.sea);
+      tex.repeat.set(8, 40);
+      const water = new THREE.Mesh(new THREE.BoxGeometry(W, 2.2, 1),
+        new THREE.MeshPhysicalMaterial({ map: tex, color: 0xffffff, transparent: true, opacity: 0.85, roughness: 0.1, clearcoat: 1 }));
+      water.geometry.translate(0, 0, 0.5);   // grows backward from its front edge
+      const foam = new THREE.Mesh(new THREE.BoxGeometry(W, 0.5, 1.4), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }));
+      this.scene.add(this._own(water), this._own(foam));
+      this.flood = { water, foam, tex };
+    }
+  }
+
+  _starView(i) {
+    if (!this.starViews[i]) {
+      if (!this._starGeo) {
+        this._starGeo = new THREE.ExtrudeGeometry(starShape(0.8), { depth: 0.25, bevelEnabled: true, bevelSize: 0.08, bevelThickness: 0.08, bevelSegments: 2 });
+        this._starGeo.center();
+      }
+      const m = new THREE.Mesh(this._starGeo, new THREE.MeshStandardMaterial({ color: 0xffe066, emissive: 0xffb300, emissiveIntensity: 0.6, roughness: 0.3, metalness: 0.3 }));
+      m.castShadow = true;
+      this.scene.add(this._own(m));
+      this.starViews[i] = m;
+    }
+    return this.starViews[i];
+  }
+
+  _syncParty(world, alpha, clock, dt) {
+    if (world.game === "tag") {
+      for (const b of world.bodies) {
+        const c = this.chars.get(b.id);
+        if (!c?.tail) continue;
+        c.tail.g.visible = c.tail.mark.visible = b.tail && !b.hidden;
+        c.tail.mark.rotation.y = clock * 3;
+        c.tail.streamers.forEach((s, k) => { s.rotation.x = 0.6 + Math.sin(clock * 9 + k * 2 + b.walk) * 0.35; });
+        // Just snatched: flash for the moment it can't be taken back.
+        c.tail.g.scale.setScalar(b.immune > 0 ? 1 + Math.sin(clock * 20) * 0.15 : 1);
+      }
+    }
+    for (let i = 0; i < Math.max(world.stars.length, this.starViews.length); i++) {
+      const st = world.stars[i];
+      if (!st && !this.starViews[i]) continue;
+      const v = this._starView(i);
+      v.visible = !!st;
+      if (!st) continue;
+      const big = st.v > 1 ? 1.45 : 1;
+      v.scale.setScalar(big);
+      v.material.color.setHex(st.v > 1 ? 0xffb300 : 0xffe066);
+      v.position.set(st.x * S, 1.4 + Math.sin(clock * 3 + st.id) * 0.25, st.y * S);
+      v.rotation.y = clock * 2.4 + st.id;
+    }
+    if (this.ballView) {
+      const B = world.ball;
+      const x = lerp(B.px ?? B.x, B.x, alpha), y = lerp(B.py ?? B.y, B.y, alpha);
+      this.ballView.position.set(x * S, B.r * S, y * S);
+      const sp = Math.hypot(B.vx, B.vy) || 1;
+      this.ballView.quaternion.setFromAxisAngle(tmpV.set(B.vy / sp, 0, -B.vx / sp), B.rot);
+    }
+    if (this.flood) {
+      const L = world.level, fy = world.floodY(world.time);
+      const back = (L.spawn.y + L.spawn.h + 400) * S;
+      const front = fy * S, len = Math.max(0.01, back - front);
+      const rise = Math.min(1, Math.max(0, (world.time - L.flood.delay + 2) / 2));
+      const h = -1.2 + rise * 1.6 + Math.sin(clock * 1.5) * 0.08;
+      this.flood.water.visible = this.flood.foam.visible = rise > 0;
+      this.flood.water.scale.set(1, 1, len);
+      this.flood.water.position.set((L.bounds.w / 2) * S, h - 0.6, front);
+      this.flood.foam.position.set((L.bounds.w / 2) * S, h + 0.45 + Math.sin(clock * 4) * 0.1, front);
+      this.flood.tex.offset.set(clock * 0.03, clock * 0.05);
+      if (rise > 0 && Math.random() < dt * 30) {
+        this.particles.emit({ x: Math.random() * L.bounds.w * S, y: h + 0.6, z: front + 0.2, vx: 0, vy: 2.5, vz: -1.5,
+          life: 0.5, size: 0.14, color: 0xffffff, g: 9 });
+      }
+    }
+    if (this.crown) {
+      this.crown.rotation.y = clock * 1.2;
+      this.crown.position.y = 3.6 + Math.sin(clock * 2) * 0.3;
+    }
   }
 
   _logView(i) {
@@ -1930,6 +2137,9 @@ export class Renderer3D {
       } else {
         col.copy(t.ring % 2 ? ca : cb);
       }
+      const tint = world.tileTint(t);
+      if (tint && t.state !== "gone") col.lerp(tmpCol.set(tint), t.state === "crack" ? 0.5 : world.paint ? 0.85 : 1);
+      if (t.worn && t.state === "solid") y -= 0.06;
       tmpM.compose(tmpV.set(x, y, z), tmpQ, tmpS.set(s, s, s));
       mesh.setMatrixAt(i, tmpM);
       mesh.setColorAt(i, col);
@@ -1993,6 +2203,11 @@ export class Renderer3D {
     if (f) {
       // Ground-level target: the camera doesn't bob up and down with every jump.
       target.set(lerp(f.px ?? f.x, f.x, alpha) * S, 0, lerp(f.py ?? f.y, f.y, alpha) * S);
+      // Goal Rush: start out looking toward the goal your team attacks.
+      if (L.ball && this.mode === "play" && this._facedFor !== world && f.team >= 0) {
+        this._facedFor = world;
+        this.camYaw = f.team === 1 ? -Math.PI / 2 : Math.PI / 2;
+      }
     }
     const pos = new THREE.Vector3(), look = new THREE.Vector3();
     const fit = L.camera === "fit";
@@ -2142,7 +2357,7 @@ export class Renderer3D {
     if (this.octx) {
       const g = this.octx;
       g.setTransform(this.odpr, 0, 0, this.odpr, 0, 0);
-      g.clearRect(0, 0, 960, 600);
+      g.clearRect(0, 0, VIEW_W, VIEW_H);
       if (world.type === "race" && !world.tutorial) drawProgressBar(g, world, followId);
     }
   }

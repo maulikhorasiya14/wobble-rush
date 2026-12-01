@@ -97,6 +97,8 @@ def round_records(profile: dict, r: dict) -> list[dict]:
     level = LEVELS[r["level"]]
     if level["type"] == "race" and not r["qualified"]:
         return []
+    if level["type"] in ("hunt", "team"):
+        return []   # these last a fixed time: there's no "best time" to beat
     if not update_level_best(profile, r["level"], r["time"]):
         return []
     what = "best time" if level["type"] == "race" else "longest survival"

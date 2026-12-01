@@ -50,6 +50,31 @@ screen), `S` toward it, `A` / `D` to the camera's left and right. If you'd rathe
 capture the mouse, hold a mouse button and drag to turn the camera instead. In the
 classic 2D view the camera is fixed.
 
+**Phones and tablets**
+
+Hold your device sideways (the game asks you to if it's upright). During a round,
+on-screen controls appear:
+
+| Touch | What it does |
+|-------|--------------|
+| Left thumb: put it down anywhere on the left half and drag | Move. The further you drag, the faster you run |
+| Right thumb: drag anywhere on the right half | Swing the camera around |
+| **JUMP** / **DIVE** buttons (bottom right) | Jump and dive |
+| **II** (top right) | Pause (in multiplayer: the room menu) |
+| Full-screen button (top right) | Hide the browser bars for a bigger picture (not on iPhones, whose browsers don't allow it) |
+| ◀ ▶ (bottom, while watching in multiplayer) | Switch who the camera follows |
+
+Menus work by tapping. Touching the screen brings the controls up and pressing a key
+hides them again, so a tablet with a keyboard or a touchscreen laptop works either
+way. On a slower phone, set **Settings → Quality** to Low.
+
+**Gamepads**
+
+Connect a controller (Xbox, PlayStation or any "standard" gamepad) and press a
+button. Left stick or d-pad: move. Right stick: camera. **A** / Cross: jump (and
+Ready / Continue on round cards). **B** or **X** / Circle or Square: dive.
+**Start**: pause. **LB** / **RB**: switch who you watch in multiplayer.
+
 **Movement tips**
 
 - You keep a bit of momentum in the air, and you can steer gently while airborne.
@@ -71,9 +96,9 @@ can appear in:
 
 | Slot | Rounds |
 |------|--------|
-| **Round 1** (opener) | Spin Sprint, Conveyor Canyon, Bounce Bay, Hammer Hall, Piston Pass, Lagoon Leap |
-| **Middle rounds** | Any opener race, plus Turntable Trail, Frosty Slopes, Drift Lifts, Gusty Gorge, Neon Nexus, Sky Spires, and the survival rounds Tile Panic, Meteor Meadow and Blizzard Bluff (at most one survival round, two in a 5-round show) |
-| **Final** | Spin Arena, Cannon Clash or Pinball Pit, picked at random |
+| **Round 1** (opener) | Spin Sprint, Conveyor Canyon, Bounce Bay, Hammer Hall, Piston Pass, Lagoon Leap, Tidal Run |
+| **Middle rounds** | Any opener race, plus Turntable Trail, Frosty Slopes, Drift Lifts, Gusty Gorge, Neon Nexus and Sky Spires; the survival rounds Tile Panic, Meteor Meadow, Blizzard Bluff, Pattern Panic and Bounce Blitz; and the party rounds Ribbon Rumble, Star Scramble, Goal Rush, Color Claim and Color Recall. A show has at most one survival round and one party round (two of each in a 5-round show). Team rounds only come up while at least 6 players are left. |
+| **Final** | Spin Arena, Cannon Clash, Pinball Pit, Crackle Pond or Crown Summit, picked at random |
 
 No round repeats within a show.
 
@@ -86,8 +111,9 @@ didn't qualify are knocked out:
 | 4 rounds    | 9 → 6 → 3 → 1 winner          |
 | 5 rounds    | 10 → 8 → 6 → 3 → 1 winner     |
 
-During a round, the counter at the top shows how many spots are filled (races) or how
-many players are left (survival), the row of icons under it shows every contestant,
+During a round, the counter at the top shows how many spots are taken (races, e.g.
+"3/8 · Spots taken"; it changes to "You qualified!" once you finish), how many players
+are left (survival), or the score (party rounds). The row of icons under it shows every contestant,
 and a feed on the left announces who qualifies or gets knocked out.
 
 If you're eliminated, the show ends and your score is saved. Win the final to earn a
@@ -188,7 +214,7 @@ Sections you'll meet:
 | Big bouncers | Giant balls bounce along the course. Their shadow on the floor grows as they come down: run underneath while they're high. |
 | Balance beams | Three narrow beams over the sea with rotating hammers between them. Pick a beam, stay in the middle of it, and time the hammers. |
 
-### The twelve races
+### The races
 
 Every race is set in its own world, with its own scenery and signature sections:
 
@@ -226,8 +252,18 @@ Every race is set in its own world, with its own scenery and signature sections:
   and giant hammers high above the clouds.
 - **Lagoon Leap** (water): bouncing beach balls, sideways currents, a hammer
   carousel, a buoy maze and driftwood rolling down the jetty.
+- **Tidal Run** (water): **the tide comes in!** A few seconds after the start the sea
+  rises up the course behind you, and anyone it catches is out. A fall near the back
+  can end your race, so keep up with the pack.
 
 ### More survival rounds
+
+- **Pattern Panic** (neon): every few seconds a pattern lights up on the dance floor
+  (stripes, a checkerboard, rings, corners) and those tiles drop away a moment later,
+  then come back. Read the pattern and step onto a dark tile. You have **1 extra life**.
+- **Bounce Blitz** (candy): giant gumballs bounce all over an arena that slowly shrinks.
+  Watch the shadows: run underneath while a ball is up, and never be where it lands.
+  You have **1 extra life**.
 
 - **Meteor Meadow**: red target circles light up on the meadow, and a glowing meteor
   smashes those tiles away about 2 seconds later. Step off any red tiles. Strikes
@@ -242,6 +278,37 @@ Every race is set in its own world, with its own scenery and signature sections:
   and faster, while the arena shrinks. Dodge or jump them.
 - **Pinball Pit**: super-bouncy bumpers fling you hard, and two spinning bars speed
   up over time. The arena shrinks. Last one standing wins.
+- **Crackle Pond**: a frozen pond of thin ice. A tile cracks the first time someone
+  steps on it and breaks the second time, and the ice is slippery. Plan a path over
+  fresh tiles. Last one standing wins.
+- **Crown Summit**: a final race. The toughest sections of the show are stacked into
+  one long climb with a crown floating over the finish. The first player to grab it
+  wins the show.
+
+### Party rounds
+
+Party rounds come up in the middle of a show (at most one, or two in a 5-round show).
+There's no personal best for these rounds.
+
+- **Ribbon Rumble** (tag): some players start with a ribbon tail. Run into a player
+  who has one, or dive at them, to snatch it. Whoever holds a tail when the time runs
+  out qualifies. The counter shows **★ TAIL** while you hold one and **GRAB!** while
+  you don't.
+- **Star Scramble**: stars pop up all over the sky islands. Run through them to collect
+  them. Gold stars on the outer islands are worth 3. The first players to 10 stars
+  qualify. The counter shows your own stars.
+- **Goal Rush** (team): two teams and one giant ball. Push it, or dive into it, to get
+  it into the other team's goal. The team with fewer goals when time runs out is
+  knocked out. If it's level at full time, the next goal wins (**golden goal**).
+- **Color Claim** (team): every tile you run over turns your team's colour. Paint as
+  much as you can and repaint the other teams' tiles. Depending on the number of
+  players there are 2 to 4 teams. The team with the fewest tiles at the end is out.
+- **Color Recall**: the floor tiles flash bright colours, then go blank. A colour is
+  called out (its name appears on screen), and a moment later every tile that wasn't
+  that colour drops away. Remember where it was! You have **1 extra life**.
+
+Team rounds only come up while at least 6 players are left. The counter shows each
+team's score and which team you're on.
 
 ### Tile Panic (survival)
 
@@ -337,18 +404,18 @@ Your progress is saved **on your computer** in `data/save.json`.
 | Qualify from the race                   | 100 + placement bonus + speed bonus           |
 | Placement bonus (race)                  | 15 × (8 − your place + 1); 1st place = 120     |
 | Speed bonus (race)                      | 3 for every second under 60s                   |
-| Survive Tile Panic                      | 150 + 1 per second survived                    |
-| Win the final                           | 650 + 1 per second survived                    |
-| Eliminated in the race                  | 20                                            |
-| Eliminated in a survival round          | 1 per second survived                          |
+| Qualify from a survival or party round  | 150 + 1 per second played                      |
+| Win the final                           | 650 + 1 per second played (Crown Summit: scored like a race) |
+| Eliminated in a race                    | 20                                            |
+| Eliminated in a survival or party round | 1 per second played                            |
 
 **Personal bests tracked**
 
 - Best show score
 - Furthest round reached (or "Won the final")
 - Crowns won, shows played, rounds qualified
-- Fastest time on Spin Sprint (only when you qualify) and on the tutorial
-- Longest survival time on Tile Panic and Spin Arena
+- Fastest time on every race (only when you qualify) and on the tutorial
+- Longest survival time on every survival round and final (party rounds have no personal best)
 
 New records are highlighted on the result screen. See them all under
 **Main menu → Personal bests**. The **Reset progress** button there clears stats and

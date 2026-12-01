@@ -1,10 +1,11 @@
 // Game flow: menus, the 3-round show, the tutorial, HUD and personal bests.
 import { api } from "./api.js";
 import { Input } from "./input.js";
+import { TouchControls } from "./touch.js";
 import { Multiplayer } from "./mp.js";
 import { music } from "./music.js";
 import { ambience, at, setMusicVolume, setVolume, sfx, voicePitch } from "./sfx.js";
-import { Renderer, drawBlob } from "./render.js";
+import { Renderer, drawBlob, setProgressBarInset, VIEW_H } from "./render.js";
 import { CharacterPreview, Renderer3D, webglAvailable } from "./render3d.js";
 import { World } from "./world.js";
 
@@ -36,6 +37,10 @@ function makeRenderer() {
 }
 makeRenderer();
 const input = new Input();
+const touch = new TouchControls(input, {
+  pause: () => onKey("Escape", { preventDefault() {}, repeat: false, target: null }),
+  watch: (dir) => app.mp?.cycleWatch(dir),
+});
 
 // ---- player settings (saved in this browser)
 const SETTINGS_KEY = "wobble.settings";
@@ -79,13 +84,23 @@ async function boot() {
     return;
   }
   buildMenu();
-  // Phones and tiny windows: say up front that this needs a keyboard and some room.
+  // Phones held upright: ask for landscape. Tiny desktop windows: ask for room.
   const updateSmall = () => {
-    const small = matchMedia("(pointer: coarse)").matches || innerWidth < 760 || innerHeight < 420;
-    $("small-note").classList.toggle("hidden", !small);
+    const note = $("small-note");
+    let text = "";
+    if (touch.touchMode) {
+      if (innerHeight > innerWidth) text = "Turn your device sideways to play \u21BB";
+    } else if (innerWidth < 760 || innerHeight < 420) {
+      text = "Wobble Rush needs a bit more room: make the window bigger for the best experience.";
+    }
+    note.textContent = text;
+    note.classList.toggle("hidden", !text);
+    note.classList.toggle("rotate", touch.touchMode && !!text);
   };
   updateSmall();
   addEventListener("resize", updateSmall);
+  addEventListener("touchstart", updateSmall, { passive: true });
+  addEventListener("keydown", updateSmall);
   startAttract();
   showScreen("menu");
   input.onKey = onKey;
@@ -106,6 +121,14 @@ async function boot() {
     }
   };
   const frame = (dt) => {
+    input.poll(dt);
+    const inPlay = (app.mode === "play" || app.mode === "tutorial") && !app.paused && !app.mpMenu
+      && !app.screen && app.world?.status !== "ended";
+    touch.update({ playing: inPlay, canMove: input.enabled, watching: inPlay && !!app.mp?.watching() });
+    // Keep the race progress bar clear of the on-screen buttons: JUMP / DIVE at the
+    // bottom (about 140 px), pause and full screen at the top (about 50 px).
+    const px = VIEW_H / Math.max(1, innerHeight);
+    setProgressBarInset(touch.visible && input.enabled ? 140 * px : 0, touch.visible ? 50 * px : 0);
     let alpha = Math.min(1, acc / STEP);
     if (app.world && !app.paused) {
       const playing = app.mode === "play" || app.mode === "tutorial";
@@ -184,7 +207,7 @@ function cameraRelative(it) {
 
 // ---- Mouse capture for the 3D orbit camera ----
 function lockMouse() {
-  if (graphics !== "3d") return;
+  if (graphics !== "3d" || touch.touchMode) return;
   const c = $("game3d");
   try {
     const p = c.requestPointerLock?.();
@@ -198,7 +221,8 @@ function unlockMouse() {
 
 function updateLookHint() {
   const playing = (app.mode === "play" || app.mode === "tutorial") && !app.paused && !app.mpMenu;
-  const show = graphics === "3d" && playing && !document.pointerLockElement && app.world?.status !== "ended";
+  const show = graphics === "3d" && playing && !document.pointerLockElement && app.world?.status !== "ended"
+    && !touch.touchMode;
   $("look-hint").classList.toggle("hidden", !show);
 }
 
@@ -460,18 +484,26 @@ function showIntro() {
   armSpace(beginRound);
 }
 
+/** "race", "survival", "hunt", "team", "logic" or "final". */
+function categoryOf(lvl, final = false) {
+  return final ? "final" : lvl.category || (lvl.type === "race" ? "race" : "survival");
+}
+
 /** The round intro card (single player and multiplayer). */
 function fillIntro(lvl, cfg, roster) {
   const n = roster.length;
   $("intro-round").textContent = `Round ${cfg.index + 1} of ${cfg.total}`;
   const badge = $("intro-type");
-  badge.textContent = cfg.final ? "FINAL" : lvl.type === "race" ? "RACE" : "SURVIVAL";
-  badge.className = `badge ${cfg.final ? "final" : lvl.type === "race" ? "" : "survival"}`;
+  const cat = categoryOf(lvl, cfg.final);
+  badge.textContent = cat.toUpperCase();
+  badge.className = `badge ${cat === "race" ? "" : cat}`;
   $("intro-name").textContent = lvl.name;
   $("intro-desc").textContent = lvl.description;
   $("intro-goal").textContent = cfg.final
     ? `${lvl.goal} (${n} players)`
-    : `${lvl.goal} ${cfg.qualify} of ${n} qualify.`;
+    : lvl.type === "team"
+      ? `${lvl.goal} You'll be split into teams; the team in last place is out.`
+      : `${lvl.goal} ${Math.min(cfg.qualify, n - 1)} of ${n} qualify.`;
   const row = $("intro-players");
   row.innerHTML = "";
   for (const p of roster) row.append(playerIcon(p, "big"));
@@ -599,7 +631,10 @@ function tick(dt) {
     }
   }
   // Your own clock stops when you cross the line.
-  $("hud-timer").textContent = formatTime(w.human?.finished && !w.tutorial ? w.human.finishTime : w.time);
+  const timed = w.level.timed && w.status !== "countdown";
+  const limit = w.level.time_limit + (w.overtime ? 30 : 0);
+  $("hud-timer").textContent = timed ? formatTime(Math.max(0, limit - w.time))
+    : formatTime(w.human?.finished && !w.tutorial ? w.human.finishTime : w.time);
   setStatus(w);
   updatePlayersBar(w);
   updatePlace(w);
@@ -673,12 +708,36 @@ function setStatus(w) {
   if (w.tutorial) {
     big = "";
     sub = "Reach the finish line";
+  } else if (w.game === "tag") {
+    const me = w.bodies.find((b) => b.id === followId());
+    big = me?.tail ? "\u2605 TAIL" : "GRAB!";
+    sub = `${w.bodies.filter((b) => b.tail).length} tails \u00b7 hold one at the end to qualify`;
+  } else if (w.game === "stars") {
+    const me = w.bodies.find((b) => b.id === followId());
+    big = `${me?.score ?? 0}/${w.level.stars.target}`;
+    sub = `Your stars \u00b7 ${Math.min(w.finishers.length, w.qualify)} of ${w.qualify} spots taken`;
+  } else if (w.type === "team") {
+    const me = w.bodies.find((b) => b.id === followId());
+    const names = w.level.team_names;
+    const total = w.paint ? w.paint.length : 0;
+    const score = (t) => (w.paint ? `${Math.round((100 * w.teamScore[t]) / total)}%` : w.teamScore[t]);
+    big = [...Array(w.teamCount).keys()].map(score).join(" \u2013 ");
+    sub = [...Array(w.teamCount).keys()].map((t) => names[t]).join(" vs ")
+      + (me && me.team >= 0 ? ` \u00b7 you're ${names[me.team]}` : "") + (w.overtime ? " \u00b7 GOLDEN GOAL" : "");
   } else if (w.type === "race") {
     big = `${Math.min(w.finishers.length, w.qualify)}/${w.qualify}`;
-    sub = w.human && w.human.finished && w.status === "running" && !app.mp ? "Qualified · fast-forward" : "Qualified";
+    // "Spots taken", not "Qualified": under the count, "Qualified" read as if *you* had.
+    if (w.human?.finished) sub = w.status === "running" && !app.mp ? "You qualified! · fast-forward" : "You qualified!";
+    else sub = "Spots taken";
   } else {
     big = String(w.aliveBodies().length);
     sub = w.qualify === 1 ? "Left · last one wins" : `Left · ${w.qualify} qualify`;
+    const st = w.recallState?.(w.time);
+    if (st && st.phase !== "wait") {
+      const R = w.level.recall;
+      sub += ` \u00b7 ${{ show: "Remember the colours!", blank: "Remember...", call: `Find ${R.names[st.called]}!`,
+        drop: `${R.names[st.called]} only!`, back: "Get ready" }[st.phase]}`;
+    }
   }
   if (w.level.human_lives && w.human && !w.human.eliminated) {
     sub += ` · ${"\u2665".repeat(w.human.lives)}${w.human.lives ? "" : "last life"}`;
@@ -742,6 +801,14 @@ function handleEvents(events) {
       if (body) addFeed(body, text, e.type === "finish" ? "good" : "bad");
     }
     if (e.type === "go") banner("GO!");
+    else if (e.type === "tag" && e.id === hid) banner("Got a tail!", "small");
+    else if (e.type === "tag" && e.from === hid) banner("Tail snatched!", "small bad");
+    else if (e.type === "goal") {
+      const me = byId(hid);
+      const names = app.world.level.team_names;
+      banner(`GOAL! ${names[e.team]}`, me && me.team !== e.team ? "bad" : "");
+    } else if (e.type === "overtime") banner("Golden goal!", "small");
+    else if (e.type === "call") banner(`${app.world.level.recall.names[e.c]}!`);
     else if (e.type === "checkpoint" && e.id === hid) banner("Checkpoint!", "small");
     else if (e.type === "finish" && e.id === hid) {
       if (app.mode === "tutorial") banner("Finished!");
@@ -786,7 +853,17 @@ function playSounds(events) {
   const me = app.world.bodies.find((b) => b.id === fid);
   for (const e of events) {
     if (e.type === "go") sfx.go();
-    else if (e.id === fid && OWN_SOUNDS.includes(e.type)) {
+    else if (e.type === "goal") sfx.goal(!me || me.team === e.team);
+    else if (e.type === "overtime" || e.type === "kickoff") sfx.whistle();
+    else if (e.type === "call") sfx.call();
+    else if (e.type === "pattern") sfx.pattern();
+    else if (e.type === "drop") sfx.drop();
+    else if (e.type === "tag" && e.id === fid) sfx.tagGrab();
+    else if (e.type === "tag" && e.from === fid) sfx.tagLost();
+    else if (e.type === "star" && e.id === fid) sfx.star(e.v);
+    else if ((e.type === "star" || e.type === "kick" || e.type === "tag") && me && Math.hypot(e.x - me.x, e.y - me.y) < HEAR) {
+      at({ ...spotOf(e.x, e.y, me), vol: spotOf(e.x, e.y, me).vol * 0.6 }, () => (e.type === "tag" ? sfx.tagGrab() : sfx[e.type](e.v)));
+    } else if (e.id === fid && OWN_SOUNDS.includes(e.type)) {
       at({ pitch: voicePitch(e.id) }, () => (e.type === "land" ? sfx.land((e.v || 420) / 420) : sfx[e.type]()));
       // Falling into the sea: a splash when you hit the water.
       if (e.type === "fall") setTimeout(() => sfx.splash(), 600);
@@ -867,7 +944,7 @@ function ambientSounds(w) {
   w.bouncers.forEach((o, k) => {
     const landed = o.bz < 4 && (nearState.get(`ob${k}`) ?? 99) >= 4;
     nearState.set(`ob${k}`, o.bz);
-    if (landed && Math.hypot(o.bx - me.x, o.y - me.y) < HEAR) near(o.bx, o.y, () => sfx.slam());
+    if (landed && Math.hypot(o.bx - me.x, o.by - me.y) < HEAR) near(o.bx, o.by, () => sfx.slam());
   });
   // Vanishing platforms close by: a chime when they start flashing, a "shwip" when they go.
   w.blinks.forEach((p, k) => {
@@ -962,7 +1039,7 @@ function updateTip(w) {
   if (!h) return;
   if (app.tipFlashUntil && performance.now() < app.tipFlashUntil) return;
   const tip = (w.level.tips || []).find((t) => h.y >= t.y0 && h.y <= t.y1);
-  const text = tip ? (graphics === "2d" && tip.text_2d) || tip.text : null;
+  const text = tip ? (touch.touchMode && tip.text_touch) || (graphics === "2d" && tip.text_2d) || tip.text : null;
   // Keep each tip up long enough to read, even if you run past its stretch quickly.
   if (text !== app.lastTip && (text || performance.now() - (app.tipShownAt || 0) > 2500)
       && performance.now() - (app.tipShownAt || 0) > 1800) {
@@ -1018,6 +1095,7 @@ function showRoundResult() {
 /** Would this round's time beat your personal best? (Shown on the result card.) */
 function isNewBest(lvl, time, qualified) {
   if (lvl.type === "race" && !qualified) return false;
+  if (lvl.type === "hunt" || lvl.type === "team") return false;
   const old = pbFor(lvl.id);
   const better = old == null || (lvl.type === "race" ? time < old : time > old);
   $("result-pb").textContent = lvl.type === "race" ? "New personal best!" : "Your longest survival yet!";
@@ -1049,6 +1127,19 @@ function fillRecords(records) {
 }
 
 function resultDetail(lvl, r, qualified, last, qualify) {
+  const w = app.world;
+  if (lvl.game === "tag") return qualified ? "You held on to a tail until the end!" : "You didn't have a tail when time ran out.";
+  if (lvl.game === "stars") {
+    const me = w.human;
+    return r.place ? `You collected ${lvl.stars.target} stars, #${r.place} to get there!`
+      : `You collected ${me?.score ?? 0} stars.`;
+  }
+  if (lvl.type === "team") {
+    const names = lvl.team_names, me = w.human;
+    const scores = w.teamScore.map((s, t) => `${names[t]} ${w.paint ? `${Math.round((100 * s) / w.paint.length)}%` : s}`).join(", ");
+    const team = me && me.team >= 0 ? names[me.team] : "";
+    return qualified ? `${team} team made it through (${scores}).` : `${team} team came last (${scores}).`;
+  }
   if (lvl.type === "race") {
     if (r.place) return `You finished #${r.place} in ${r.time.toFixed(2)}s.`;
     return `The ${qualify} spots filled up before you reached the finish.`;
@@ -1341,7 +1432,9 @@ function openRounds() {
   const list = $("rounds-list");
   list.innerHTML = "";
   const pool = app.data.pool;
-  const groups = [["Races", pool.race], ["Survival rounds", pool.survival], ["Finals", pool.final]];
+  const of = (type) => pool.party.filter((id) => app.data.levels[id].type === type);
+  const groups = [["Races", pool.race], ["Survival rounds", pool.survival], ["Hunt rounds", of("hunt")],
+    ["Team rounds", of("team")], ["Logic rounds", of("logic")], ["Finals", pool.final]];
   for (const [title, ids] of groups) {
     const h = document.createElement("h3");
     h.textContent = `${title} (${ids.length})`;
@@ -1351,7 +1444,7 @@ function openRounds() {
     for (const id of ids) {
       const lvl = app.data.levels[id];
       const card = document.createElement("div");
-      card.className = `round-card ${lvl.type === "race" ? "race" : pool.final.includes(id) ? "final" : "survival"}`;
+      card.className = `round-card ${categoryOf(lvl, pool.final.includes(id))}`;
       const name = document.createElement("b");
       name.textContent = lvl.name;
       const desc = document.createElement("p");
