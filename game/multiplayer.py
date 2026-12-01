@@ -32,7 +32,7 @@ import time
 import uuid
 from collections import deque
 
-from . import anticheat, rules
+from . import anticheat, progression, rules
 from .levels import (BOT_NAMES, LEVELS, MAX_ROOM_PLAYERS, MP_BOT_OPTIONS, MP_ROUND_OPTIONS,
                      PALETTE, PHYSICS, make_show)
 
@@ -53,6 +53,18 @@ SLOW_LATE = 0.25       # a round host whose worker misses this share of its tick
 ROW_X, ROW_Y, ROW_Z, ROW_FLAGS = 0, 1, 2, 18
 FLAG_FALLING, FLAG_ELIMINATED = 1 << 1, 1 << 3
 UNFAIR_NOTICE = 40     # rejected reports in a round before the player is told
+EMOTE_GAP = 1.2        # seconds between one player's emotes
+
+
+def _utcnow():
+    import datetime
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def profile_view(profile: dict) -> dict:
+    """The profile as browsers see it (same as the HTTP API's)."""
+    from .routes import view
+    return view(profile)
 
 
 def clean_name(raw) -> str | None:
@@ -81,6 +93,9 @@ class Conn:
         self.sim: Conn | None = None         # host only: its game worker's connection
         self.owner: Conn | None = None       # set on a game worker's connection
         self.dropped_at: float | None = None # connection lost; may still resume
+        self.look: dict = {}                 # cosmetics worn (from the player's saved profile)
+        self.emotes: set[str] = set()        # emotes this player has unlocked
+        self.last_emote = 0.0
         self.fps = 0.0                       # how smoothly this browser runs (reported in pings)
         self.slow = 0                        # browser-run rounds where it couldn't keep up
         self._q: deque[list] = deque()  # [text, droppable, key]
@@ -154,9 +169,10 @@ class Room:
         self.round_host: Conn | None = None  # browser running the round (browser-run rounds)
         self.browser_only = False # the server engine failed here: run rounds in a browser
         self.guards: dict[str, anticheat.MotionGuard] = {}  # player id -> this round's movement check
+        self.trusted_show = True  # every round of this show so far was run by the server
 
     def people(self) -> list[dict]:
-        return [{"id": p.id, "name": p.name, "color": p.color} for p in self.players]
+        return [{"id": p.id, "name": p.name, "color": p.color, "look": p.look} for p in self.players]
 
     def state(self) -> dict:
         return {
@@ -233,6 +249,8 @@ class Lobby:
                 self._round_end(conn, msg)
             elif kind == "perf":
                 self._perf(conn, msg)
+            elif kind == "emote":
+                self._emote(conn, msg)
             elif kind == "leave":
                 self.disconnect(conn)
 
@@ -244,6 +262,7 @@ class Lobby:
         room = old.room
         conn.id, conn.name, conn.color, conn.secret = old.id, old.name, old.color, old.secret
         conn.player_id = old.player_id
+        conn.look, conn.emotes = old.look, old.emotes
         conn.room, conn.sim = room, old.sim
         if conn.sim is not None:
             conn.sim.owner = conn
@@ -292,6 +311,16 @@ class Lobby:
     def _profile(self, conn: Conn, msg: dict) -> None:
         conn.name = clean_name(msg.get("name")) or "Player"
         conn.color = msg.get("color") if msg.get("color") in PALETTE else PALETTE[0]
+        # Cosmetics and emotes come from the saved profile, never from the message.
+        if self.db is not None and conn.player_id:
+            try:
+                profile = self.db.load_profile(conn.player_id)
+                conn.look = progression.look(profile)
+                conn.emotes = {e for e in progression.owned(profile) if progression.BY_ID[e]["kind"] == "emote"}
+            except Exception:
+                pass
+        if not conn.emotes:
+            conn.emotes = {"wave", "cheer", "laugh"}
 
     def _create(self, conn: Conn, msg: dict) -> None:
         if conn.room:
@@ -380,12 +409,13 @@ class Lobby:
             return self._error(conn, f"A {room.rounds}-round show needs at least {need} players. "
                                      "Invite more friends, add bots or pick fewer rounds.")
         room.plan = make_show(room.rounds, self.rng, players=total)
-        room.roster = [{"id": p.id, "name": p.name, "color": p.color, "isHuman": True} for p in people]
+        room.roster = [{"id": p.id, "name": p.name, "color": p.color, "isHuman": True, "look": p.look} for p in people]
         room.roster += self._bots(n_bots, {p.color for p in people})
         room.results = {p.id: [] for p in people}
         room.records = {}
         room.names = {p.id: {"name": p.name, "color": p.color} for p in people}
         room.index = 0
+        room.trusted_show = True
         self._start_round(room)
 
     def _bots(self, n: int, used_colors: set[str]) -> list[dict]:
@@ -396,7 +426,8 @@ class Lobby:
         for i in range(n):
             name = names[i % len(names)] + ("" if i < len(names) else f" {i // len(names) + 1}")
             bots.append({"id": f"bot{i}", "name": name, "color": colors[i % len(colors)],
-                         "isHuman": False, "skill": round(0.2 + self.rng.random() * 0.65, 3)})
+                         "isHuman": False, "skill": round(0.2 + self.rng.random() * 0.65, 3),
+                         "look": progression.random_look(self.rng)})
         return bots
 
     def _start_round(self, room: Room) -> None:
@@ -521,6 +552,17 @@ class Lobby:
                                                  "character is stuck. Reload the page if this keeps happening."})
         return ok
 
+    def _emote(self, conn: Conn, msg: dict) -> None:
+        """Show an emote over this player for everyone in the room (lobby, rounds, results)."""
+        room, eid = conn.room, msg.get("id")
+        if not room or eid not in conn.emotes:
+            return
+        now = time.monotonic()
+        if now - conn.last_emote < EMOTE_GAP:
+            return
+        conn.last_emote = now
+        room.broadcast({"t": "emote", "from": conn.id, "id": eid})
+
     def _perf(self, conn: Conn, msg: dict) -> None:
         """A round host's worker says how well it keeps up."""
         room = conn.room
@@ -549,7 +591,10 @@ class Lobby:
         qualified = [q for q in qualified if q in ids]
         raw = msg.get("results") if isinstance(msg.get("results"), dict) else {}
         cfg = room.plan[room.index]
+        trusted = room.round_host is None   # the server ran this round itself
+        room.trusted_show = room.trusted_show and trusted
         results = {}
+        xp = {}
         for r in room.roster:
             if not r["isHuman"]:
                 continue
@@ -563,7 +608,8 @@ class Lobby:
             results[r["id"]] = {k: res[k] for k in ("qualified", "time", "place")}
             player = next((p for p in room.players if p.id == r["id"]), None)
             if player:  # keep round bests even if they leave before the show ends
-                room.records.setdefault(r["id"], []).extend(self._save_round(player, res))
+                records, xp[player.id] = self._save_round(player, res, room.index, room.plan, trusted)
+                room.records.setdefault(r["id"], []).extend(records)
         room.roster = [r for r in room.roster if r["id"] in qualified]
         last = room.index == len(room.plan) - 1
         done = last or len(room.roster) <= 1 or not any(r["isHuman"] for r in room.roster)
@@ -571,6 +617,9 @@ class Lobby:
         room.round_msg = None
         room.broadcast({"t": "round_result", "index": room.index, "qualified": qualified,
                         "results": results, "done": done, "next_in": RESULT_SECONDS})
+        for p in room.players:
+            if xp.get(p.id):
+                p.send({"t": "xp", "index": room.index, "xp": xp[p.id]})
         self._later(room, RESULT_SECONDS, self._next)
 
     def _next(self, room: Room) -> None:
@@ -599,7 +648,7 @@ class Lobby:
             mine = room.results.get(p.id)
             you = {"played": mine is not None}
             if mine:
-                you.update(self._save(p, mine, room.plan, p.id in winner_ids))
+                you.update(self._save(p, mine, room.plan, p.id in winner_ids, room.trusted_show))
                 you["records"] = room.records.get(p.id, []) + you["records"]
             p.send({**base, "you": you})
         room.phase = "lobby"
@@ -607,17 +656,27 @@ class Lobby:
         room.index = 0
         room.broadcast(room.state())
 
-    def _save_round(self, conn: Conn, res: dict) -> list[dict]:
+    def _save_round(self, conn: Conn, res: dict, index: int, plan: list[dict], trusted: bool):
+        """Save a round's personal best and, for rounds the server ran itself
+        (so nobody's browser could have edited the result), its XP.
+        Returns (new records, XP summary or None)."""
         if self.db is None or not conn.player_id:
-            return []
-        try:
-            records, _ = self.db.update_profile(conn.player_id, lambda p: rules.round_records(p, res))
-            return records
-        except Exception:  # a storage hiccup must never stop the show
-            return []
+            return [], None
+        pid = conn.player_id
 
-    def _save(self, conn: Conn, rounds: list[dict], plan: list[dict], won: bool) -> dict:
-        """Add a finished show to this player's own stats and personal bests."""
+        def save(p):
+            progression.refresh_challenges(p, pid, _utcnow())
+            xp = progression.award_round(p, pid, index, res, plan) if trusted else None
+            return rules.round_records(p, res), xp
+        try:
+            out, _ = self.db.update_profile(pid, save)
+            return out
+        except Exception:  # a storage hiccup must never stop the show
+            return [], None
+
+    def _save(self, conn: Conn, rounds: list[dict], plan: list[dict], won: bool, trusted: bool = False) -> dict:
+        """Add a finished show to this player's own stats and personal bests
+        (and, if the server ran every round, its XP bonus)."""
         out = {"won": won, "reached": len(rounds), "score": rules.score_show(rounds, plan), "records": []}
         try:
             checked = rules.validate_rounds(rounds, plan)
@@ -625,9 +684,15 @@ class Lobby:
             return out  # show cut short (everyone else left): nothing to save
         if self.db is None or not conn.player_id:
             return out
+        pid = conn.player_id
+
+        def save(p):
+            progression.refresh_challenges(p, pid, _utcnow())
+            xp = progression.award_show(p, pid, checked, plan, won) if trusted else None
+            return rules.apply_results(p, checked, plan), xp
         try:
-            (out["score"], out["records"]), out["profile"] = self.db.update_profile(
-                conn.player_id, lambda p: rules.apply_results(p, checked, plan))
+            ((out["score"], out["records"]), out["xp"]), profile = self.db.update_profile(pid, save)
+            out["profile"] = profile_view(profile)
         except Exception:
             pass
         return out

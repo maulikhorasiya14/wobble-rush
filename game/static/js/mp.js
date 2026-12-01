@@ -197,6 +197,13 @@ export class Multiplayer {
       case "show_over":
         this._onShowOver(msg);
         break;
+      case "emote":
+        this._onEmote(msg);
+        break;
+      case "xp":
+        if (this.ui.app.screen === "result") this.ui.app.progress.showGain($("result-xp"), msg.xp);
+        else if (msg.xp?.level_up) this.ui.app.progress.levelUp(msg.xp);
+        break;
       default:
         break;
     }
@@ -227,6 +234,7 @@ export class Multiplayer {
     list.innerHTML = "";
     for (const p of room.players) {
       const li = document.createElement("li");
+      li.dataset.id = p.id;
       li.append(this.ui.playerIcon({ ...p, isHuman: true }));
       const name = document.createElement("span");
       name.textContent = p.name;
@@ -471,6 +479,7 @@ export class Multiplayer {
       $("result-pb").classList.add("hidden");
     }
     title.className = `stamp ${good ? "good" : "bad"}`;
+    $("result-xp").classList.add("hidden");
     $("screen-result").className = `screen showbg ${good ? "mood-win" : "mood-lose"}`;
     if (mine) this.ui.resultFanfare(good, final);
     $("btn-continue").classList.add("hidden");
@@ -509,7 +518,10 @@ export class Multiplayer {
         ? "Thanks for watching! You'll be in the next show."
         : winner ? reached : `${reached} Nobody took the crown this time.`;
     }
-    this.ui.drawPreview($("show-preview"), winner ? winner.color : this.color || app.profile.color, !!winner);
+    app.showLook = winner
+      ? { color: winner.color, crown: true, look: winner.look || null, pose: winner.look?.pose || "wave_pose" }
+      : { color: this.color || app.profile.color, crown: false, look: app.progress.look(), pose: null };
+    app.progress.showGain($("show-xp"), you.xp);
     $("show-score-wrap").classList.toggle("hidden", !you.played);
     $("show-score").textContent = you.score ?? 0;
     this.ui.fillRecords(you.records || []);
@@ -536,6 +548,28 @@ export class Multiplayer {
     $("hud").classList.add("hidden");
     this.ui.showScreen("show");
     this.ui.armSpace(() => this.showLobby());
+  }
+
+  // ------------------------------------------------------------ emotes
+
+  _onEmote(msg) {
+    const { app } = this.ui;
+    const w = this.world;
+    const b = w?.bodies.find((q) => q.id === msg.from);
+    if (b && app.world === w && !b.hidden) {
+      w.events.push({ type: "emote", id: b.id, emote: msg.id, x: b.x, y: b.y });
+    }
+    // In the lobby: pop it up next to the player's name.
+    const li = document.querySelector(`#lobby-players li[data-id="${msg.from}"]`);
+    if (li) {
+      const it = app.data.cosmetics.items.find((c) => c.id === msg.id);
+      const pop = document.createElement("span");
+      pop.className = "lobby-emote";
+      pop.textContent = it?.icon || "";
+      li.append(pop);
+      setTimeout(() => pop.remove(), 2400);
+    }
+    if (msg.from !== this.me) this.ui.sfx.emote?.();
   }
 
   // ------------------------------------------------------------ helpers

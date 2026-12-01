@@ -157,7 +157,7 @@ export class World {
   _makeBody(p, sp, team = -1) {
     const skill = Math.min(p.skill ?? Math.random(), this.level.bot_skill_max ?? 1);
     return {
-      id: p.id, name: p.name, color: p.color, isHuman: !!p.isHuman,
+      id: p.id, name: p.name, color: p.color, isHuman: !!p.isHuman, look: p.look || null,
       x: sp.x, y: sp.y, vx: 0, vy: 0, z: 0, vz: 0,
       fx: 0, fy: -1, stun: 0, diving: false,
       falling: false, fallT: 0, finished: false, finishTime: 0, hideAt: 0,

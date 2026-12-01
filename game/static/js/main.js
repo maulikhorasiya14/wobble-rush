@@ -8,13 +8,17 @@ import { ambience, at, setMusicVolume, setVolume, sfx, voicePitch } from "./sfx.
 import { Renderer, drawBlob, setProgressBarInset, VIEW_H } from "./render.js";
 import { CharacterPreview, Renderer3D, webglAvailable } from "./render3d.js";
 import { World } from "./world.js";
+import { ProgressUI } from "./progress.js";
 
 const STEP = 1 / 120;
 const $ = (id) => document.getElementById(id);
 // Screens with a big card over the game, where the background can be drawn less often.
-const COVERED_SCREENS = new Set(["first", "howto", "records", "show", "tutdone", "pause", "mp", "lobby", "settings", "rounds"]);
+const COVERED_SCREENS = new Set(["first", "howto", "records", "show", "tutdone", "pause", "mp", "lobby", "settings", "rounds",
+  "locker", "challenges"]);
 const SCREENS = ["menu", "first", "howto", "records", "intro", "result", "show", "tutdone", "pause", "mp", "lobby",
-  "settings", "rounds"];
+  "settings", "rounds", "locker", "challenges"];
+// Screens with the emote bar (also shown during rounds on touch screens).
+const EMOTE_SCREENS = new Set(["lobby", "intro", "result", "show"]);
 
 // Graphics: 3D (three.js) by default, classic 2D when chosen or when WebGL is missing.
 const GRAPHICS_KEY = "wobble.graphics";
@@ -83,6 +87,10 @@ async function boot() {
     showError(`Could not reach the game server: ${err.message}`);
     return;
   }
+  app.progress = new ProgressUI({
+    app, api, showScreen, drawPreview, sfx, showError, showInfo, celebrate: () => celebrate(true),
+    sendEmote, onProfile: refreshMenu,
+  });
   buildMenu();
   // Phones held upright: ask for landscape. Tiny desktop windows: ask for room.
   const updateSmall = () => {
@@ -169,6 +177,11 @@ async function boot() {
     if (!covered || app.drawDt >= 1 / 20) {
       renderer.draw(app.world, followId(), app.paused ? 0 : app.drawDt, alpha);
       app.drawDt = 0;
+    }
+    // The crown screen: your character holds its victory pose.
+    if (app.screen === "show" && app.showLook) {
+      const L = app.showLook;
+      drawPreview($("show-preview"), L.color, L.crown, L.look, L.pose);
     }
     updateMusic();
     updateAmbience();
@@ -272,6 +285,7 @@ function showScreen(name) {
   app.screen = name;
   if (name) unlockMouse();
   for (const s of SCREENS) $(`screen-${s}`).classList.toggle("hidden", s !== name);
+  updateEmoteBar();
   // Keyboard shortcuts drive the menus, so don't leave a stale button focused.
   if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
 }
@@ -372,7 +386,8 @@ function refreshMenu() {
   const p = app.profile;
   $("name-input").value = p.name;
   for (const b of $("swatches").children) b.classList.toggle("active", b.dataset.color === p.color);
-  drawPreview($("preview"), p.color);
+  drawPreview($("preview"), p.color, false, app.progress.look());
+  app.progress.refresh();
   const s = p.stats, pb = p.personal_best;
   $("menu-stats").innerHTML = "";
   for (const [icon, label, value] of [["\u265B", "Crowns", s.wins], ["\u2605", "Best score", pb.best_score], ["\u25B6", "Shows", s.shows_played]]) {
@@ -387,8 +402,8 @@ function refreshMenu() {
   $("hero-name").textContent = p.name;
 }
 
-function drawPreview(canvas, color, crown = false) {
-  if (preview) { preview.draw(canvas, color, crown); return; }
+function drawPreview(canvas, color, crown = false, look = null, pose = null, emote = null) {
+  if (preview) { preview.draw(canvas, color, crown, look, pose, emote); return; }
   const ctx = canvas.getContext("2d");
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -423,7 +438,36 @@ function attractTick() {
   const leader = w.bodies.filter((b) => !b.finished).sort((a, b) => a.y - b.y)[0];
   if (leader) app.attractFollow = leader.id;
   if (w.status === "ended" || w.time > 90) startAttract(true);
-  if (app.screen === "menu") drawPreview($("preview"), app.profile.color);
+  if (app.screen === "menu") drawPreview($("preview"), app.profile.color, false, app.progress.look(), null, takeMenuEmote());
+}
+
+// ------------------------------------------------------------------ emotes
+
+let menuEmote = null;
+function takeMenuEmote() { const e = menuEmote; menuEmote = null; return e; }
+
+/** Play one of your emotes: on your character in a round, or over you in menus. */
+function sendEmote(id) {
+  if (!id || !(app.profile.owned || []).includes(id)) return;
+  const now = performance.now();
+  if (now - (sendEmote.at || 0) < 1200) return;   // (the server allows one every 1.2 s too)
+  sendEmote.at = now;
+  sfx.emote();
+  if (app.mp) { app.mp.send({ t: "emote", id }); return; }
+  const me = app.world?.human;
+  if (me && (app.mode === "play" || app.mode === "result" || app.mode === "intro")) {
+    app.world.events.push({ type: "emote", id: me.id, emote: id, x: me.x, y: me.y });
+  } else {
+    menuEmote = id;
+  }
+}
+
+function updateEmoteBar() {
+  const bar = $("emote-bar");
+  if (!bar) return;
+  const inPlay = (app.mode === "play" || app.mode === "tutorial") && !app.screen;
+  bar.classList.toggle("hidden", !(EMOTE_SCREENS.has(app.screen) || (inPlay && touch.touchMode && app.mode !== "tutorial")));
+  bar.classList.toggle("in-play", inPlay);
 }
 
 function makeBots(n, avoid = null) {
@@ -436,7 +480,19 @@ function makeBots(n, avoid = null) {
     color: colors[(i * 5 + 3) % colors.length],
     isHuman: false,
     skill: 0.2 + Math.random() * 0.65,
+    look: randomLook(),
   }));
+}
+
+/** Bots wear a random mix of level-unlock cosmetics (challenge rewards stay special). */
+function randomLook() {
+  const items = app.data.cosmetics?.items || [];
+  const pick = (kind, chance) => {
+    if (Math.random() > chance) return null;
+    const pool = items.filter((c) => c.kind === kind && c.unlock.level);
+    return pool.length ? pool[Math.floor(Math.random() * pool.length)].id : null;
+  };
+  return { hat: pick("hat", 0.45), pattern: pick("pattern", 0.3), tip: pick("tip", 0.35), accessory: pick("accessory", 0.3), pose: null };
 }
 
 // ------------------------------------------------------------------ show
@@ -459,7 +515,7 @@ async function startShow() {
   } finally {
     app.starting = false;
   }
-  const human = { id: "you", name: app.profile.name, color: app.profile.color, isHuman: true };
+  const human = { id: "you", name: app.profile.name, color: app.profile.color, isHuman: true, look: app.progress.look() };
   app.show = { id, plan, round: 0, roster: [human, ...makeBots(app.data.players - 1, human.color)], results: [], records: [], traces: [] };
   wipe(showIntro);
 }
@@ -1107,6 +1163,7 @@ function showRoundResult() {
   $("screen-result").className = `screen showbg ${r.playerQualified ? "mood-win" : "mood-lose"}`;
   $("result-detail").textContent = resultDetail(lvl, r, r.playerQualified, last, w.qualify);
   $("result-pb").classList.toggle("hidden", !isNewBest(lvl, r.time, r.playerQualified));
+  $("result-xp").classList.add("hidden");
   saveRound(cfg.level, r);
   resultFanfare(r.playerQualified, last);
   $("btn-continue").textContent = r.playerQualified && !last ? "Next round (Space)" : "See results (Space)";
@@ -1138,6 +1195,9 @@ async function saveRound(levelId, r, index = app.show?.round) {
     app.profile = res.profile;
     show.records.push(...res.records);
     if (res.verified === false) show.unverified = true;
+    // Still on this round's result card: show what it earned.
+    if (res.xp && app.screen === "result" && app.show === show && show.round === index) app.progress.showGain($("result-xp"), res.xp);
+    else if (res.xp?.level_up) app.progress.levelUp(res.xp);
   };
   // Rounds must reach the server in order: wait for the one before.
   show.saving = (show.saving || Promise.resolve()).then(save).catch(() => save()).catch(() => { show.saveFailed = true; });
@@ -1216,7 +1276,8 @@ async function finishShow() {
     const lvl = app.data.levels[app.show.plan[reached - 1].level];
     $("show-detail").textContent = `You were eliminated in round ${reached} (${lvl.name}).`;
   }
-  drawPreview($("show-preview"), app.profile.color, res.won);
+  app.showLook = { color: app.profile.color, crown: res.won, look: app.progress.look(), pose: res.won ? app.profile.equipped?.pose : null };
+  app.progress.showGain($("show-xp"), res.xp);
   $("show-score-wrap").classList.remove("hidden");
   $("show-standings").classList.add("hidden");
   $("btn-again").textContent = "Play again";
@@ -1245,7 +1306,7 @@ async function finishShow() {
 
 function startTutorial() {
   const lvl = app.data.levels[app.data.tutorial_level];
-  const human = { id: "you", name: app.profile.name, color: app.profile.color, isHuman: true };
+  const human = { id: "you", name: app.profile.name, color: app.profile.color, isHuman: true, look: app.progress.look() };
   app.world = new World(lvl, app.data.physics, [human], { tutorial: true, countdown: 2 });
   renderer.cinematic?.("play");
   app.tipFlashUntil = 0;
@@ -1369,12 +1430,17 @@ function onKey(code, e) {
   if (code === "Escape" && performance.now() - (app.lockLostAt || 0) < 400) return;
   if (code === "Escape" || code === "KeyP") {
     if (app.mode === "play" || app.mode === "tutorial") { e.preventDefault(); togglePause(); }
-    else if (["howto", "records", "first", "mp", "settings", "rounds"].includes(app.screen)) showScreen("menu");
+    else if (["howto", "records", "first", "mp", "settings", "rounds", "locker", "challenges"].includes(app.screen)) showScreen("menu");
     else if (code === "Escape" && !app.mp && ["intro", "result"].includes(app.screen)) quitShow();
     else if (code === "Escape" && app.screen === "lobby" && confirm("Leave this room?")) backToMenu();
     return;
   }
   if (e.repeat) return; // a held key never presses buttons on cards
+  const slot = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 }[code];
+  if (slot !== undefined && app.mode !== "tutorial" && (app.mode === "play" || EMOTE_SCREENS.has(app.screen) || app.screen === "menu")) {
+    sendEmote(app.progress.emoteSlots()[slot]);
+    return;
+  }
   // Mashing jump through the end of a round shouldn't click through the card:
   // a press only counts after a short pause since the previous one.
   let mashing = false;

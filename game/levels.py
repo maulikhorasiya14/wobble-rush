@@ -610,6 +610,7 @@ def make_show(rounds: int, rng=None, players: int | None = None) -> list[dict]:
 
 def game_data() -> dict:
     """Everything the browser needs to run the game."""
+    from . import progression
     return {
         "physics": PHYSICS,
         "levels": LEVELS,
@@ -623,6 +624,7 @@ def game_data() -> dict:
         "bot_names": BOT_NAMES,
         "tutorial_level": "practice",
         "team_colors": TEAM_COLORS,
+        "cosmetics": progression.catalog(),
         "team_names": TEAM_NAMES,
         "multiplayer": {
             "max_players": MAX_ROOM_PLAYERS,

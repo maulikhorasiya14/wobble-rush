@@ -22,7 +22,17 @@ DEFAULT_PROFILE = {
         "furthest_round": 0,
         "levels": {},  # level id -> {"best_time": seconds}
     },
+    # Progression (game/progression.py): XP, won cosmetics, what you wear.
+    "progress": {"xp": 0},
+    "inventory": [],
+    "equipped": {"hat": None, "pattern": None, "tip": None, "accessory": None, "pose": "wave_pose"},
+    "emotes": ["wave", "cheer", "laugh", None],
+    "challenges": {},
+    "first_win_day": None,
 }
+# Kept by "Reset progress" (which clears stats and personal bests only).
+KEEP_ON_RESET = ("name", "color", "tutorial_done", "progress", "inventory", "equipped", "emotes",
+                 "challenges", "first_win_day")
 
 
 def _merge(defaults: dict, data: dict) -> dict:
@@ -67,9 +77,9 @@ def save(path: str, profile: dict) -> None:
 
 
 def reset_progress(profile: dict) -> dict:
-    """Clear stats and personal bests but keep name, colour and tutorial flag."""
+    """Clear stats and personal bests; keep who you are (name, colour, level, cosmetics)."""
     fresh = copy.deepcopy(DEFAULT_PROFILE)
-    fresh["name"] = profile.get("name", fresh["name"])
-    fresh["color"] = profile.get("color", fresh["color"])
-    fresh["tutorial_done"] = profile.get("tutorial_done", False)
+    for key in KEEP_ON_RESET:
+        if key in profile:
+            fresh[key] = copy.deepcopy(profile[key])
     return fresh

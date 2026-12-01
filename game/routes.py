@@ -5,7 +5,7 @@ import time as _time
 
 from flask import Blueprint, current_app, jsonify, render_template, request
 
-from . import anticheat, identity, rules, storage
+from . import anticheat, identity, progression, rules, storage
 from .levels import LEVELS, PALETTE, ROUND_OPTIONS, game_data, make_show
 from .ratelimit import RateLimiter
 
@@ -21,13 +21,33 @@ def _db():
     return identity.db()
 
 
+def _now():
+    import datetime as _dt
+    return _dt.datetime.fromtimestamp(_clock(), _dt.timezone.utc)
+
+
+def view(profile: dict, pid: str | None = None, now=None) -> dict:
+    """The profile as the browser sees it: plus level, owned cosmetics and challenges."""
+    import datetime as _dt
+    now = now or _dt.datetime.now(_dt.timezone.utc)
+    return {**profile, "level": progression.level_info(profile["progress"]["xp"]),
+            "owned": sorted(progression.owned(profile)),
+            "board": progression.describe_challenges(profile, now)}
+
+
 def _load() -> dict:
-    return _db().load_profile(_pid())
+    return view(_db().load_profile(_pid()), now=_now())
 
 
 def _update(fn):
-    """Change this player's profile in one transaction; returns (fn's result, profile)."""
-    return _db().update_profile(_pid(), fn)
+    """Change this player's profile in one transaction; returns (fn's result, profile view)."""
+    pid, now = _pid(), _now()
+
+    def change(p):
+        progression.refresh_challenges(p, pid, now)
+        return fn(p)
+    out, profile = _db().update_profile(pid, change)
+    return out, view(profile, now=now)
 
 
 def _error(message: str, status: int = 400):
@@ -47,7 +67,8 @@ def levels():
 
 @bp.get("/api/profile")
 def get_profile():
-    return jsonify(_load())
+    _, profile = _update(lambda p: None)   # deals today's challenges if needed
+    return jsonify(profile)
 
 
 @bp.post("/api/profile")
@@ -156,8 +177,12 @@ def round_done():
     if problems:
         current_app.logger.info("unverified round %s/%s: %s", show_id, index, "; ".join(problems[:4]))
         return jsonify({"records": [], "profile": _load(), "verified": False})
-    records, profile = _update(lambda p: rules.round_records(p, res))
-    return jsonify({"records": records, "profile": profile, "verified": True})
+    pid, now = _pid(), _now()
+
+    def save(p):
+        return rules.round_records(p, res), progression.award_round(p, pid, index, res, plan, now)
+    (records, xp), profile = _update(save)
+    return jsonify({"records": records, "profile": profile, "verified": True, "xp": xp})
 
 
 def _clock() -> float:
@@ -181,18 +206,49 @@ def results():
     if not _db().finish_show(show_id):
         return _error("unknown show")
     verified = all(r["verified"] for r in show["results"])
+    won = rules.is_win(rounds, plan)
+    xp = None
     if verified:
-        (score, records), profile = _update(lambda p: rules.apply_results(p, rounds, plan))
+        pid, now = _pid(), _now()
+
+        def save(p):
+            return rules.apply_results(p, rounds, plan), progression.award_show(p, pid, rounds, plan, won, now)
+        ((score, records), xp), profile = _update(save)
     else:
         score, records, profile = rules.score_show(rounds, plan), [], _load()
     return jsonify({
         "score": score,
-        "won": rules.is_win(rounds, plan),
+        "won": won,
         "verified": verified,
+        "xp": xp,
         "records": records,
         "profile": profile,
         "level_names": {k: v["name"] for k, v in LEVELS.items()},
     })
+
+
+# ------------------------------------------------------------------ cosmetics
+
+@bp.post("/api/equip")
+def equip():
+    """Wear a cosmetic: {slot, item} (item null takes it off)."""
+    data = request.get_json(silent=True) or {}
+    try:
+        _, profile = _update(lambda p: progression.equip(p, data.get("slot"), data.get("item")))
+    except ValueError as exc:
+        return _error(str(exc))
+    return jsonify(profile)
+
+
+@bp.post("/api/emotes")
+def emotes():
+    """Choose the emotes on the quick keys: {emotes: [4 ids or null]}."""
+    data = request.get_json(silent=True) or {}
+    try:
+        _, profile = _update(lambda p: progression.set_emotes(p, data.get("emotes")))
+    except ValueError as exc:
+        return _error(str(exc))
+    return jsonify(profile)
 
 
 # ------------------------------------------------------------------ account
@@ -213,4 +269,4 @@ def restore():
     if pid is None:
         return _error("That recovery code doesn't match any player.")
     identity.link_device(pid)
-    return jsonify(_db().load_profile(pid))
+    return jsonify(_load())

@@ -746,3 +746,72 @@ body.touch-play .hud-right { right: max(7%, 116px); }
 .account-out.bad { background: #ffe1e1; color: #8a1c1c; user-select: auto; }
 .restore-form { display: flex; gap: 8px; margin: 6px 0; }
 .restore-form input { flex: 1; font: inherit; padding: 8px 10px; border-radius: 10px; border: 2px solid #d9d2f5; text-transform: uppercase; letter-spacing: 0.08em; }
+
+/* ---- progression: level bar, locker, challenges, XP, level-up, emotes */
+.level-row { display: flex; align-items: center; gap: 0.5em; font-size: 0.85em; }
+.lvl-badge {
+  min-width: 2em; height: 2em; display: grid; place-items: center; border-radius: 50%;
+  background: linear-gradient(160deg, var(--yellow), #ff9d2e); color: var(--ink); font-weight: 700;
+  box-shadow: 0 2px 0 var(--yellow-dark);
+}
+.xpbar { flex: 1; height: 0.6em; border-radius: 1em; background: #e6defa; overflow: hidden; }
+.xpbar i { display: block; height: 100%; width: 0; border-radius: 1em; background: linear-gradient(90deg, var(--violet), var(--pink)); }
+.level-row small { color: #7a6aa6; white-space: nowrap; }
+.player-actions { display: flex; gap: 0.4em; }
+.player-actions .btn { flex: 1; padding: 0.45em 0.5em; }
+.pill-count { font-style: normal; background: var(--pink); color: #fff; border-radius: 1em; padding: 0 0.45em; margin-left: 0.2em; font-size: 0.85em; }
+
+.locker-body { display: flex; gap: 1.2em; align-items: flex-start; }
+.locker-preview { flex: 0 0 auto; text-align: center; }
+.locker-preview canvas { width: 15em; height: 15em; border-radius: 1em; background: radial-gradient(circle at 50% 40%, #fff 0, #efe6ff 70%); }
+.locker-items { flex: 1; min-width: 0; }
+.locker-tabs { flex-wrap: wrap; margin-bottom: 0.6em; }
+.locker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.4em, 1fr)); gap: 0.5em; max-height: 21em; overflow: auto; padding: 0.2em; }
+.locker-tile {
+  font: inherit; color: var(--ink); background: #fff; border: 2px solid #e2d9fb; border-radius: 0.9em;
+  padding: 0.5em 0.3em; display: flex; flex-direction: column; align-items: center; gap: 0.15em; cursor: pointer;
+}
+.locker-tile .icon { font-size: 1.7em; line-height: 1.2; }
+.locker-tile b { font-size: 0.8em; font-weight: 600; text-align: center; }
+.locker-tile small { font-size: 0.7em; color: #8f80bb; min-height: 1.1em; }
+.locker-tile:hover:not(:disabled) { border-color: var(--violet); transform: translateY(-1px); }
+.locker-tile.worn { border-color: var(--mint); background: #eafff6; }
+.locker-tile.worn small { color: var(--mint-dark); font-weight: 600; }
+.locker-tile.picked { border-color: var(--pink); background: #fff0f7; }
+.locker-tile.locked { opacity: 0.55; cursor: default; filter: grayscale(0.6); }
+.emote-slots { display: flex; gap: 0.5em; margin-bottom: 0.6em; }
+.emote-slot { font: inherit; display: flex; align-items: center; gap: 0.35em; padding: 0.3em 0.7em; border-radius: 0.8em; border: 2px dashed #cbbdf5; background: #faf7ff; cursor: pointer; }
+.emote-slot span { font-size: 1.4em; }
+.emote-slot kbd { font: inherit; font-size: 0.75em; background: var(--ink); color: #fff; border-radius: 0.4em; padding: 0 0.4em; }
+
+.challenges { list-style: none; margin: 0.3em 0 0.8em; padding: 0; display: flex; flex-direction: column; gap: 0.45em; }
+.challenges li { display: grid; grid-template-columns: 1fr 9em; grid-template-rows: auto auto; gap: 0.2em 0.8em; background: #fff; border-radius: 0.8em; padding: 0.5em 0.8em; border: 2px solid #ece4ff; }
+.challenges li span { font-weight: 600; }
+.challenges li .xpbar { grid-column: 1; align-self: center; }
+.challenges li small { grid-column: 2; grid-row: 1 / span 2; align-self: center; text-align: right; color: var(--violet); font-weight: 600; }
+.challenges li.done { border-color: var(--mint); background: #effff8; }
+.challenges li.done small { color: var(--mint-dark); }
+.dialog h3 { margin: 0.6em 0 0.2em; }
+
+.xp-gain { margin: 0.6em auto 0; width: min(20em, 90%); background: rgba(255, 255, 255, 0.92); border-radius: 1em; padding: 0.6em 0.9em; color: var(--ink); text-align: left; }
+.xp-gain .xp-head { font-weight: 700; font-size: 1.3em; color: var(--violet); }
+.xp-gain ul { list-style: none; margin: 0.2em 0 0.4em; padding: 0; font-size: 0.85em; }
+.xp-gain li { display: flex; justify-content: space-between; }
+.xp-gain li b { color: var(--mint-dark); }
+.xp-gain small { color: #7a6aa6; }
+
+.levelup { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(27, 15, 69, 0.55); z-index: 60; }
+.levelup.hidden { display: none; }
+.levelup-card { background: var(--card); border-radius: 1.4em; padding: 1.2em 2em; text-align: center; box-shadow: 0 1em 3em rgba(0, 0, 0, 0.35); animation: pop-in 0.45s cubic-bezier(0.2, 1.6, 0.4, 1); }
+.levelup-burst { font-size: 2.2em; font-weight: 700; color: var(--pink); text-shadow: 0 3px 0 #ffd0e6; letter-spacing: 0.03em; }
+.levelup-num { font-size: 1.4em; font-weight: 700; color: var(--violet); margin: 0.2em 0 0.4em; }
+.levelup-unlocks { list-style: none; padding: 0; margin: 0 0 0.8em; display: flex; flex-wrap: wrap; justify-content: center; gap: 0.4em; }
+.levelup-unlocks li { background: #f2ecff; border-radius: 0.8em; padding: 0.3em 0.7em; font-weight: 600; }
+@keyframes pop-in { from { transform: scale(0.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+
+.emote-bar { position: absolute; left: 1em; bottom: 1em; display: flex; gap: 0.35em; z-index: 40; }
+.emote-bar.hidden { display: none; }
+.emote-bar button { font-size: 1.5em; width: 1.9em; height: 1.9em; border-radius: 50%; border: none; background: rgba(255, 255, 255, 0.85); cursor: pointer; box-shadow: 0 3px 0 rgba(0, 0, 0, 0.15); }
+.emote-bar button:hover { transform: scale(1.1); }
+.emote-bar.in-play { left: 50%; transform: translateX(-50%); top: 4.2em; bottom: auto; }
+.lobby-emote { margin-left: 0.4em; font-size: 1.3em; animation: pop-in 0.3s ease; }

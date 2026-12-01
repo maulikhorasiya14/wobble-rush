@@ -6,6 +6,7 @@
 import * as THREE from "../vendor/three/three.module.min.js";
 import { drawProgressBar, setViewAspect, VIEW_W, VIEW_H } from "./render.js";
 import { buildScenery, envOf } from "./scenery.js";
+import { dressCharacter, poseCharacter, showEmote, updateCosmetics, updateEmote } from "./cosmetics3d.js";
 
 const S = 1 / 20;          // world pixels -> scene units
 const TAU = Math.PI * 2;
@@ -323,8 +324,8 @@ function colorMaterials(A, hex) {
   return mats;
 }
 
-/** Build one original "gumdrop" character. */
-function buildCharacter(A, color, name, withTag) {
+/** Build one original "gumdrop" character, wearing ``look`` (see cosmetics3d.js). */
+function buildCharacter(A, color, name, withTag, look = null) {
   const m = colorMaterials(A, color);
   const root = new THREE.Group();
   const tumble = new THREE.Group();
@@ -433,8 +434,8 @@ function buildCharacter(A, color, name, withTag) {
   shadow.rotation.x = -Math.PI / 2;
   shadow.renderOrder = 1;
 
-  return {
-    root, tumble, pivot, eyes, antenna, arms, feet, crown, stars, tag, shadow,
+  const c = {
+    root, tumble, pivot, eyes, antenna, arms, feet, crown, stars, tag, shadow, body, tip,
     anim: {
       yaw: 0, phase: Math.random() * TAU, stride: 0, jelly: 0, jellyV: 0,
       q: new THREE.Quaternion(), spin: new THREE.Vector3(), ragdoll: 0,
@@ -442,6 +443,8 @@ function buildCharacter(A, color, name, withTag) {
       wasGround: true, splashed: false, wasHidden: false, dustT: 0, flail: 0,
     },
   };
+  dressCharacter(c, look, color);
+  return c;
 }
 
 /** Pose a character from its simulation body. */
@@ -939,7 +942,7 @@ export class Renderer3D {
 
     this.chars = new Map();
     for (const b of world.bodies) {
-      const c = buildCharacter(this.A, b.color, b.name, b.isHuman);
+      const c = buildCharacter(this.A, b.color, b.name, b.isHuman, b.look);
       c.anim.yaw = Math.atan2(-b.fx, -b.fy);
       scene.add(c.root, c.shadow);
       this.chars.set(b.id, c);
@@ -2095,6 +2098,9 @@ export class Renderer3D {
       c.shadow.visible = show;
       if (hidden) continue;
       animateCharacter(c, b, x, y, z, dt, clock, world.P);
+      updateCosmetics(c, dt, clock, Math.hypot(b.vx, b.vy));
+      updateEmote(c, clock);
+      if (b.victory) poseCharacter(c, b.victory, clock - (b.victoryAt || 0));
       // Splash into the sea
       if (b.falling && !c.anim.splashed && c.root.position.y < SEA_Y + 0.5) {
         c.anim.splashed = true;
@@ -2174,6 +2180,7 @@ export class Renderer3D {
           break;
         }
         case "finish": P.confetti({ ...pos, y: 1 }, 50); break;
+        case "emote": if (c) showEmote(c, e.emote, world.clock); break;
         case "checkpoint": P.burst({ ...pos, y: 0.8 }, 18, 0x3c9cff, 4, 0.7, 0.18, { vy: 4, g: 8 }); break;
         case "cannon": P.burst({ ...pos, y: 1.6 }, 10, 0xffffff, 3, 0.5, 0.2, { vy: 2, grow: 1.2 }); break;
         case "pad": P.burst({ ...pos, y: 0.6 }, 14, 0x3dffb8, 3, 0.5, 0.12, { vy: 4, g: 6 }); break;
@@ -2435,17 +2442,28 @@ export class CharacterPreview {
     this.body = { vx: 0, vy: 0, vz: 0, fx: 0, fy: -1, stun: 0, squash: 0, falling: false, diving: false, sliding: false, crown: false };
   }
 
-  draw(target, color, crown = false) {
-    if (color !== this.color) {
+  /**
+   * Draw a character into a 2D canvas. ``look``: cosmetics to wear; ``pose``:
+   * a victory pose to hold (the locker and the crown screen); ``emote``: an
+   * emote to play now.
+   */
+  draw(target, color, crown = false, look = null, pose = null, emote = null) {
+    const key = `${color}|${JSON.stringify(look || {})}`;
+    if (key !== this.key) {
       if (this.char) this.scene.remove(this.char.root);
-      this.char = buildCharacter(this.A, color, "", false);
+      this.char = buildCharacter(this.A, color, "", false, look);
       this.scene.add(this.char.root);
-      this.color = color;
+      this.key = key;
     }
     const t = performance.now() / 1000;
+    if (pose !== this.pose) { this.pose = pose; this.poseAt = t; }
+    if (emote) showEmote(this.char, emote, t);
     this.body.crown = crown;
     animateCharacter(this.char, this.body, 0, 0, 0, 1 / 60, t, { max_speed: 230, jump_speed: 380 });
     this.char.root.rotation.y = Math.sin(t * 0.8) * 0.5; // face the camera (-Z)
+    updateCosmetics(this.char, 1 / 60, t, 0);
+    updateEmote(this.char, t);
+    if (pose) poseCharacter(this.char, pose, t - this.poseAt);
     this.char.shadow.visible = false;
     this.gl.render(this.scene, this.camera);
     const g = target.getContext("2d");

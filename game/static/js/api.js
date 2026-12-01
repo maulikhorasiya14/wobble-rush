@@ -30,6 +30,8 @@ export const api = {
   newShow: (rounds) => request("POST", "/api/show", { rounds }),
   saveRound: (showId, index, r) => request("POST", "/api/round", { show_id: showId, index, ...r }),
   submitShow: (showId) => request("POST", "/api/results", { show_id: showId }),
+  equip: (slot, item) => request("POST", "/api/equip", { slot, item }),
+  setEmotes: (emotes) => request("POST", "/api/emotes", { emotes }),
   recoveryCode: () => request("POST", "/api/account/code", {}),
   restore: (code) => request("POST", "/api/account/restore", { code }),
 };

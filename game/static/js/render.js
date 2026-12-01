@@ -28,6 +28,7 @@ export class Renderer {
     this.cam = { x: 0, y: 0, zoom: 1, shake: 0 };
     this.lastWorld = null;
     this.particles = [];
+    this.emotes = new Map();   // body id -> {id, until}
     this.stars = Array.from({ length: 90 }, () => ({
       x: Math.random() * VIEW_W, y: Math.random() * VIEW_H * 2,
       r: 0.6 + Math.random() * 1.8, tw: Math.random() * TAU,
@@ -58,6 +59,7 @@ export class Renderer {
         case "eliminated": this._burst(e.x, e.y, 14, "#ffffff", 120, 0.6, 3); break;
         case "checkpoint": this._confetti(e.x, e.y, 16); break;
         case "respawn": this._burst(e.x, e.y, 10, "#9ad8ff", 90, 0.5, 3); break;
+        case "emote": this.emotes.set(e.id, { id: e.emote, until: performance.now() + 2400 }); break;
       }
     }
   }
@@ -771,6 +773,18 @@ export class Renderer {
       }
     }
     if (b.crown) crown(ctx, cx, cy - r - 10 + Math.sin(world.clock * 3) * 2);
+    const emote = this.emotes?.get(b.id);
+    if (emote && emote.until > performance.now()) {
+      const ey = cy - r - 42;
+      ctx.fillStyle = "rgba(255,255,255,0.95)";
+      ctx.beginPath();
+      ctx.arc(cx, ey, 15, 0, TAU);
+      ctx.fill();
+      ctx.font = "18px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(EMOTE_ICONS[emote.id] || "\u{1F642}", cx, ey + 1);
+    }
 
     // Name over your own character, and over every person in multiplayer.
     if (b.isHuman && !b.falling && (isFollowed || world.multiplayer)) {
@@ -881,6 +895,11 @@ export function drawProgressBar(ctx, world, followId) {
 // ---------------------------------------------------------------- shapes
 
 /** The game's original character: a round gumdrop creature with an antenna. */
+const EMOTE_ICONS = {
+  wave: "\u{1F44B}", cheer: "\u{1F389}", laugh: "\u{1F602}", cry: "\u{1F62D}", heart: "\u{1F496}",
+  angry: "\u{1F624}", dizzy: "\u{1F635}", gg: "\u{1F91D}", shrug: "\u{1F937}",
+};
+
 export function drawBlob(ctx, b, r, clock) {
   const fx = b.fx || 0, fy = b.fy || 0;
   const step = Math.sin(b.walk * 2);

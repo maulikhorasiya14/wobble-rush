@@ -527,6 +527,15 @@ export const sfx = {
     voice("o", "u", 300, 220, 0.5, { gain: 0.06, delay: 0.85 });
   },
   showOver: () => notes([784, 659, 523, 392], "triangle", 0.11, 0.13, 1.6, 0.4),
+  /** Level up: a rising sparkle and a chime. */
+  levelUp: () => {
+    duck(0.4, 1.4);
+    notes([659, 784, 988, 1319, 1568], "triangle", 0.15, 0.07, 1.4, 0.45);
+    tone(2093, 2093, 0.8, { type: "sine", gain: 0.06, delay: 0.38, vibrato: 12, wet: 0.6 });
+    noise(0.6, { freq: 7000, type: "highpass", gain: 0.035, delay: 0.3, wet: 0.5 });
+  },
+  /** An emote pops up. */
+  emote: () => { if (throttle("emote", 150)) ping(1175, 0.25, 0.07); },
 };
 
 // ---------------------------------------------------------------- ambience

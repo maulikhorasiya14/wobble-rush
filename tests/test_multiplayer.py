@@ -25,6 +25,9 @@ class FakeConn:
         self.dropped_at = None
         self.fps = 0.0
         self.slow = 0
+        self.look = {}
+        self.emotes = set()
+        self.last_emote = 0.0
 
     def close(self, wait=False):
         self.closed = True
@@ -359,3 +362,21 @@ def test_impossible_moves_are_dropped(lobby, conn, monkeypatch):
     clock[0] += 0.05
     assert report(sx, sy - 22), "the player carries on from where they really were"
     assert not report(sx, sy - 22 - 5000)
+
+
+def test_looks_come_from_the_saved_profile_and_emotes_are_checked(lobby, conn):
+    host = conn()
+    lobby.db.update_profile(host.player_id, lambda p: (p["progress"].update(xp=10_000),
+                                                       p["equipped"].update(hat="top_hat")))
+    say(lobby, host, t="create", name="Host", color="#5b8cff", look={"hat": "cowboy"})
+    assert host.last("room")["players"][0]["look"]["hat"] == "top_hat"
+    say(lobby, host, t="emote", id="gg")       # level 18: unlocked at this XP
+    assert host.last("emote") == {"t": "emote", "from": host.id, "id": "gg"}
+    n = len(host.sent)
+    say(lobby, host, t="emote", id="cheer")    # too soon after the last one
+    assert len(host.sent) == n
+    guest = conn()
+    say(lobby, guest, t="join", code=host.last("joined")["code"], name="G", color="#ffd23f")
+    guest.last_emote = 0
+    say(lobby, guest, t="emote", id="gg")      # not unlocked for a new player
+    assert not [m for m in guest.sent if m["t"] == "emote"]

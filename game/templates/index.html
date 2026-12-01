@@ -56,6 +56,15 @@
           <input id="name-input" maxlength="16" autocomplete="off">
         </label>
         <div id="swatches" class="swatches" aria-label="Choose a colour"></div>
+        <div class="level-row" id="level-row" title="Earn XP in every round to level up and unlock cosmetics">
+          <b id="lvl-num" class="lvl-badge">1</b>
+          <div class="xpbar"><i id="xp-fill"></i></div>
+          <small id="xp-text"></small>
+        </div>
+        <div class="player-actions">
+          <button id="btn-locker" class="btn small">&#128087; Locker</button>
+          <button id="btn-challenges" class="btn small">&#127919; Challenges <em id="ch-count" class="pill-count hidden"></em></button>
+        </div>
       </div>
       <button id="btn-tutorial" class="btn side"><i>?</i>Tutorial</button>
       <button id="btn-howto" class="btn side"><i>i</i>How to play</button>
@@ -79,6 +88,39 @@
       </div>
       <button id="btn-play" class="btn play">PLAY</button>
       <button id="btn-mp" class="btn mp-btn"><i>&#9679;&#9679;</i>MULTIPLAYER <small>up to 20 friends</small></button>
+    </div>
+  </section>
+
+  <!-- Locker: cosmetics and emotes -->
+  <section id="screen-locker" class="screen hidden">
+    <div class="card dialog wide locker">
+      <h2>Locker</h2>
+      <div class="locker-body">
+        <div class="locker-preview">
+          <canvas id="locker-preview" width="300" height="300"></canvas>
+          <p id="locker-level" class="muted"></p>
+        </div>
+        <div class="locker-items">
+          <div id="locker-tabs" class="seg locker-tabs"></div>
+          <div id="emote-slots" class="emote-slots hidden"></div>
+          <div id="locker-grid" class="locker-grid"></div>
+          <p id="locker-note" class="muted"></p>
+        </div>
+      </div>
+      <div class="row"><button class="btn primary" data-back>Done</button></div>
+    </div>
+  </section>
+
+  <!-- Challenges -->
+  <section id="screen-challenges" class="screen hidden">
+    <div class="card dialog wide">
+      <h2>Challenges</h2>
+      <h3>Daily <small id="ch-daily-reset" class="muted"></small></h3>
+      <ul id="ch-daily" class="challenges"></ul>
+      <h3>Weekly <small id="ch-weekly-reset" class="muted"></small></h3>
+      <ul id="ch-weekly" class="challenges"></ul>
+      <p class="muted">Progress counts in single player and in multiplayer rooms. Rewards are added automatically.</p>
+      <div class="row"><button class="btn primary" data-back>Done</button></div>
     </div>
   </section>
 
@@ -276,6 +318,7 @@
       <h2 id="result-title" class="stamp"></h2>
       <p id="result-detail" class="result-detail"></p>
       <p id="result-pb" class="pb-flash hidden">New personal best!</p>
+      <div id="result-xp" class="xp-gain hidden"></div>
       <p id="result-next" class="result-next hidden"></p>
       <div class="row">
         <button id="btn-continue" class="btn big primary">Continue (Space)</button>
@@ -293,6 +336,7 @@
       <div id="show-score-wrap" class="score">Score <span id="show-score">0</span>
         <p class="score-help">Points for every round you qualify in, finishing high, finishing fast and surviving long.</p>
       </div>
+      <div id="show-xp" class="xp-gain hidden"></div>
       <ul id="show-records" class="new-records"></ul>
       <ol id="show-standings" class="standings hidden"></ol>
       <div class="row">
@@ -331,6 +375,15 @@
   </section>
 
   <div id="celebrate" aria-hidden="true"></div>
+  <div id="levelup" class="levelup hidden" role="status">
+    <div class="levelup-card">
+      <div class="levelup-burst">LEVEL UP!</div>
+      <div id="levelup-num" class="levelup-num"></div>
+      <ul id="levelup-unlocks" class="levelup-unlocks"></ul>
+      <button id="btn-levelup" class="btn primary small">Nice!</button>
+    </div>
+  </div>
+  <div id="emote-bar" class="emote-bar hidden" aria-label="Emotes"></div>
   <div id="wipe"></div>
   <div id="error" class="hidden"></div>
 </div>
