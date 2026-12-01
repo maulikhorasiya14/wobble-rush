@@ -852,3 +852,24 @@ body.touch-play .hud-right { right: max(7%, 116px); }
 .qc-menu button:hover { background: #fff; }
 .qc-menu kbd { font-size: 0.75em; }
 .emote-bar:not(.mp) .chat-toggle { display: none; }
+
+/* ---- settings tabs, key bindings */
+.set-tabs { margin: 0.2em 0 0.6em; flex-wrap: wrap; }
+.set-page.hidden { display: none; }
+.settings { min-height: 24em; }
+.set-row select { font: inherit; padding: 0.3em 0.5em; border-radius: 0.6em; border: 2px solid #ded4fb; background: #fff; color: var(--ink); }
+.set-keys { display: grid; grid-template-columns: 1fr auto auto; gap: 0.3em 0.5em; align-items: center; margin: 0.5em 0; }
+.set-keys span { font-weight: 600; }
+.key-btn { font: inherit; min-width: 6.5em; padding: 0.25em 0.5em; border-radius: 0.6em; border: 2px solid #ded4fb; background: #fff; cursor: pointer; color: var(--ink); }
+.key-btn.listening { border-color: var(--pink); background: #fff0f7; animation: pulse-border 0.8s infinite alternate; }
+.key-btn.empty { color: #b0a4d6; }
+@keyframes pulse-border { to { border-color: var(--violet); } }
+/* Larger text */
+body.big-text { font-size: 115%; }
+body.big-text .hud-small, body.big-text .counter-sub { font-size: 1.05em; }
+/* Reduced motion: no pulsing, wipes or confetti rain */
+body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::after {
+  animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important;
+}
+body.reduced-motion #celebrate { display: none; }
+.settings { max-height: 94vh; overflow-y: auto; }

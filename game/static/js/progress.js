@@ -21,6 +21,8 @@ export class ProgressUI {
   }
 
   get app() { return this.ui.app; }
+  t(key, fallback, vars) { return this.ui.t ? this.ui.t(key, fallback, vars) : fallback; }
+  itemName(c) { return this.t(`item.${c.id}`, c.name); }
   get catalog() { return this.app.data.cosmetics; }
   item(id) { return this.catalog.items.find((c) => c.id === id); }
 
@@ -42,7 +44,7 @@ export class ProgressUI {
     const L = p.level || { level: 1, into: 0, need: 100 };
     $("lvl-num").textContent = L.level;
     $("xp-fill").style.width = L.need ? `${Math.round((L.into / L.need) * 100)}%` : "100%";
-    $("xp-text").textContent = L.need ? `${L.into} / ${L.need} XP` : "Max level!";
+    $("xp-text").textContent = L.need ? `${L.into} / ${L.need} XP` : this.t("xp.max", "Max level!");
     const open = [...(p.board?.daily || []), ...(p.board?.weekly || [])].filter((c) => !c.done).length;
     $("ch-count").textContent = open;
     $("ch-count").classList.toggle("hidden", !open);
@@ -68,12 +70,13 @@ export class ProgressUI {
     const p = this.app.profile;
     const owned = new Set(p.owned || []);
     const level = p.level?.level || 1;
-    $("locker-level").textContent = `Level ${level} · ${owned.size} of ${this.catalog.items.length} unlocked`;
+    $("locker-level").textContent = this.t("locker.level", "Level {level} · {owned} of {total} unlocked",
+      { level, owned: owned.size, total: this.catalog.items.length });
     const tabs = $("locker-tabs");
     tabs.innerHTML = "";
     for (const [kind, label] of TABS) {
       const b = document.createElement("button");
-      b.textContent = label;
+      b.textContent = this.t(`locker.tab.${kind}`, label);
       b.classList.toggle("active", kind === this.tab);
       b.addEventListener("click", () => { this.tab = kind; this.pickedEmote = null; this.renderLocker(); });
       tabs.append(b);
@@ -84,7 +87,7 @@ export class ProgressUI {
     $("emote-slots").classList.toggle("hidden", !isEmote);
     if (isEmote) this._renderEmoteSlots(owned);
     // "Nothing" first for slots you can leave empty.
-    if (!isEmote && this.tab !== "pose") grid.append(this._tile({ id: null, name: "None", icon: "✕", unlock: {} }, true, p.equipped[this.tab] == null));
+    if (!isEmote && this.tab !== "pose") grid.append(this._tile({ id: "none", name: this.t("locker.none", "None"), icon: "✕", unlock: {} }, true, p.equipped[this.tab] == null));
     for (const c of this.catalog.items.filter((it) => it.kind === this.tab)) {
       const have = owned.has(c.id);
       const worn = isEmote ? (p.emotes || []).includes(c.id) : p.equipped[this.tab] === c.id;
@@ -102,12 +105,13 @@ export class ProgressUI {
     icon.className = "icon";
     icon.textContent = c.icon;
     const name = document.createElement("b");
-    name.textContent = c.name;
+    name.textContent = c.id === "none" ? c.name : this.itemName(c);
     const how = document.createElement("small");
-    how.textContent = have ? (worn ? "Equipped" : "") : c.unlock.level ? `Level ${c.unlock.level}` : "Weekly challenge";
+    how.textContent = have ? (worn ? this.t("locker.equipped", "Equipped") : "")
+      : c.unlock.level ? this.t("locker.atLevel", "Level {n}", { n: c.unlock.level }) : this.t("locker.weekly", "Weekly challenge");
     b.append(icon, name, how);
     b.disabled = !have;
-    b.addEventListener("click", () => this._pick(c));
+    b.addEventListener("click", () => this._pick(c.id === "none" ? { ...c, id: null } : c));
     return b;
   }
 
@@ -163,7 +167,7 @@ export class ProgressUI {
         const li = document.createElement("li");
         li.className = c.done ? "done" : "";
         const text = document.createElement("span");
-        text.textContent = c.text;
+        text.textContent = this.t(`ch.${c.id}`, c.text, { goal: c.goal });
         const bar = document.createElement("div");
         bar.className = "xpbar";
         const i = document.createElement("i");
@@ -171,7 +175,7 @@ export class ProgressUI {
         bar.append(i);
         const reward = document.createElement("small");
         const item = c.item && this.item(c.item);
-        reward.textContent = `${c.done ? "✓ " : `${c.progress}/${c.goal} · `}+${c.xp} XP${item ? ` + ${item.icon} ${item.name}` : ""}`;
+        reward.textContent = `${c.done ? "✓ " : `${c.progress}/${c.goal} · `}+${c.xp} XP${item ? ` + ${item.icon} ${this.itemName(item)}` : ""}`;
         li.append(text, bar, reward);
         list.append(li);
       }
@@ -235,12 +239,12 @@ export class ProgressUI {
   _showLevelUp() {
     const xp = this.levelQueue[0];
     if (!xp) return;
-    $("levelup-num").textContent = xp.level_up ? `Level ${xp.after.level}` : "New unlock!";
+    $("levelup-num").textContent = xp.level_up ? this.t("locker.atLevel", "Level {n}", { n: xp.after.level }) : this.t("levelup.unlock", "New unlock!");
     const list = $("levelup-unlocks");
     list.innerHTML = "";
     for (const u of xp.unlocks || []) {
       const li = document.createElement("li");
-      li.textContent = `${u.icon} ${u.name}`;
+      li.textContent = `${u.icon} ${this.itemName(u)}`;
       list.append(li);
     }
     $("levelup").classList.remove("hidden");

@@ -196,6 +196,24 @@ function seaTexture(color) {
   });
 }
 
+const TEAM_SYMBOLS = ["\u25CF", "\u25B2", "\u25A0", "\u25C6"];
+const flagTextures = new Map();
+function teamFlagTexture(color, team) {
+  const key = `${color}${team}`;
+  if (!flagTextures.has(key)) {
+    flagTextures.set(key, canvasTexture(64, 40, (g, w, h) => {
+      g.fillStyle = color;
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = "#ffffff";
+      g.font = "bold 30px sans-serif";
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText(TEAM_SYMBOLS[team % 4], w / 2, h / 2 + 1);
+    }, { repeat: false }));
+  }
+  return flagTextures.get(key);
+}
+
 function nameTexture(name) {
   return canvasTexture(256, 96, (g, w, h) => {
     g.font = "600 40px Fredoka, 'Trebuchet MS', sans-serif";
@@ -831,7 +849,8 @@ export class Renderer3D {
 
   /** Camera style: "menu" (cinematic follow), "intro" (course fly-over) or "play". */
   cinematic(mode) {
-    this.mode = mode;
+    // Reduced motion: no sweeping fly-over behind the round's intro card.
+    this.mode = mode === "intro" && this.reduced ? "play" : mode;
     this.modeT = 0;
     this.camYaw = 0;
     this._facedFor = null;
@@ -1736,7 +1755,8 @@ export class Renderer3D {
       ring.rotation.x = -Math.PI / 2;
       ring.position.y = 0.08;
       // A little team flag on the head.
-      const flag = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.32, 0.04), new THREE.MeshStandardMaterial({ color: col }));
+      // The flag carries the team's shape too (colour-blind friendly).
+      const flag = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.32, 0.04), new THREE.MeshStandardMaterial({ map: teamFlagTexture(world.level.team_colors[b.team], b.team) }));
       flag.position.set(0.25, BODY_H + 0.55, 0);
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.7, 6), new THREE.MeshStandardMaterial({ color: 0xffffff }));
       pole.position.set(0, BODY_H + 0.4, 0);
@@ -2313,6 +2333,7 @@ export class Renderer3D {
       this.camLook.lerp(look, damp(kLook, dt));
     }
     cam.position.copy(this.camPos);
+    if (this.shake > 0 && this.reduced) this.shake = 0;
     if (this.shake > 0) {
       cam.position.x += (Math.random() - 0.5) * this.shake;
       cam.position.y += (Math.random() - 0.5) * this.shake;
@@ -2347,7 +2368,8 @@ export class Renderer3D {
    * ("auto" adapts resolution to keep frames smooth, "high" always renders
    * sharp, "low" renders at reduced resolution for slower computers).
    */
-  applySettings({ sensitivity = 1, invertY = false, quality = "auto" } = {}) {
+  applySettings({ sensitivity = 1, invertY = false, quality = "auto", reducedMotion = false } = {}) {
+    this.reduced = reducedMotion;
     this.sensitivity = sensitivity;
     this.invertY = invertY;
     this.quality = quality;

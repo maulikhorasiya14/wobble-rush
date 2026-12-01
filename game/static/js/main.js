@@ -1,6 +1,6 @@
 // Game flow: menus, the 3-round show, the tutorial, HUD and personal bests.
 import { api } from "./api.js";
-import { Input } from "./input.js";
+import { ACTIONS, DEFAULT_KEYS, Input, keyName } from "./input.js";
 import { TouchControls } from "./touch.js";
 import { Multiplayer, QUICK_CHAT } from "./mp.js";
 import { music } from "./music.js";
@@ -9,6 +9,7 @@ import { Renderer, drawBlob, setProgressBarInset, VIEW_H } from "./render.js";
 import { CharacterPreview, Renderer3D, webglAvailable } from "./render3d.js";
 import { World } from "./world.js";
 import { ProgressUI } from "./progress.js";
+import { applyI18n, currentLang, detectLang, LANGS, setLang, t } from "./i18n.js";
 
 const STEP = 1 / 120;
 const $ = (id) => document.getElementById(id);
@@ -48,12 +49,26 @@ const touch = new TouchControls(input, {
 
 // ---- player settings (saved in this browser)
 const SETTINGS_KEY = "wobble.settings";
-const settings = { volume: 0.7, music: 0.5, sensitivity: 1, invertY: false, quality: "auto", showFps: false };
+const settings = {
+  volume: 0.7, music: 0.5, sensitivity: 1, invertY: false, quality: "auto", showFps: false,
+  keys: null,            // custom key bindings (null: the defaults)
+  reducedMotion: null,   // null: follow the device's "reduce motion" setting
+  symbols: false,        // team symbols as well as colours
+  bigText: false,
+  lang: null,            // null: the browser's language
+};
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")); } catch { /* defaults */ }
+const prefersReduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** Reduced motion: the player's choice, else the device's setting. */
+function reducedMotion() { return settings.reducedMotion ?? prefersReduced(); }
 function applySettings() {
   setVolume(settings.volume);
   setMusicVolume(settings.music);
-  renderer.applySettings?.(settings);
+  renderer.applySettings?.({ ...settings, reducedMotion: reducedMotion() });
+  input?.setBindings(settings.keys || DEFAULT_KEYS);
+  document.body.classList.toggle("reduced-motion", reducedMotion());
+  document.body.classList.toggle("big-text", !!settings.bigText);
+  document.body.classList.toggle("team-symbols", !!settings.symbols);
   document.getElementById("fps").classList.toggle("hidden", !settings.showFps);
 }
 function saveSettings() {
@@ -82,14 +97,15 @@ const app = {
 
 async function boot() {
   try {
-    [app.data, app.profile] = await Promise.all([api.levels(), api.profile()]);
+    [app.data, app.profile] = await Promise.all([api.levels(), api.profile(), setLang(settings.lang || detectLang())]);
+    applyI18n();
   } catch (err) {
     showError(`Could not reach the game server: ${err.message}`);
     return;
   }
   app.progress = new ProgressUI({
     app, api, showScreen, drawPreview, sfx, showError, showInfo, celebrate: () => celebrate(true),
-    sendEmote, onProfile: refreshMenu, toggleChat: () => toggleQuickChat(),
+    sendEmote, onProfile: refreshMenu, toggleChat: () => toggleQuickChat(), t,
   });
   buildMenu();
   // Phones held upright: ask for landscape. Tiny desktop windows: ask for room.
@@ -379,7 +395,7 @@ function buildRoundsPicker() {
 function refreshRoundsPicker() {
   const n = chosenRounds();
   for (const b of $("rounds-options").children) b.classList.toggle("active", Number(b.textContent) === n);
-  $("show-meta").textContent = `${n} random rounds \u00b7 12 players \u00b7 1 crown`;
+  $("show-meta").textContent = t("menu.showMeta", "{n} random rounds · 12 players · 1 crown", { n });
 }
 
 function refreshMenu() {
@@ -390,7 +406,7 @@ function refreshMenu() {
   app.progress.refresh();
   const s = p.stats, pb = p.personal_best;
   $("menu-stats").innerHTML = "";
-  for (const [icon, label, value] of [["\u265B", "Crowns", s.wins], ["\u2605", "Best score", pb.best_score], ["\u25B6", "Shows", s.shows_played]]) {
+  for (const [icon, label, value] of [["\u265B", t("stats.crowns", "Crowns"), s.wins], ["\u2605", t("stats.best", "Best score"), pb.best_score], ["\u25B6", t("stats.shows", "Shows"), s.shows_played]]) {
     const span = document.createElement("span");
     const i = document.createElement("i");
     i.textContent = icon;
@@ -470,12 +486,18 @@ function toggleQuickChat(open) {
     Object.entries(QUICK_CHAT).forEach(([id, text], i) => {
       const b = document.createElement("button");
       b.innerHTML = `<kbd>${(i + 1) % 10}</kbd> `;
-      b.append(text);
+      b.append(t(`chat.${id}`, text));
       b.addEventListener("click", (e) => { e.currentTarget.blur(); app.mp?.chat(id); toggleQuickChat(false); });
       menu.append(b);
     });
   }
   menu.classList.toggle("hidden", !show || !app.mp);
+}
+
+/** Team names with a shape, so teams don't depend on telling colours apart. */
+const TEAM_SYMBOLS = ["\u25CF", "\u25B2", "\u25A0", "\u25C6"];   // ● ▲ ■ ◆
+function teamLabels(level) {
+  return (level.team_names || []).map((n, i) => `${TEAM_SYMBOLS[i]} ${n}`);
 }
 
 function updateEmoteBar() {
@@ -567,7 +589,7 @@ function categoryOf(lvl, final = false) {
 /** The round intro card (single player and multiplayer). */
 function fillIntro(lvl, cfg, roster) {
   const n = roster.length;
-  $("intro-round").textContent = `Round ${cfg.index + 1} of ${cfg.total}`;
+  $("intro-round").textContent = t("round.of", "Round {i} of {n}", { i: cfg.index + 1, n: cfg.total });
   const badge = $("intro-type");
   const cat = categoryOf(lvl, cfg.final);
   badge.textContent = cat.toUpperCase();
@@ -665,7 +687,7 @@ function beginRound() {
   else app.world = new World(lvl, app.data.physics, app.show.roster, { qualify: cfg.qualify, countdown: 3 });
   app.trace = { rows: [], next: 0, respawned: false };
   renderer.cinematic?.("play");
-  enterPlay("play", lvl, `Round ${app.show.round + 1} of ${app.show.plan.length}`);
+  enterPlay("play", lvl, t("round.of", "Round {i} of {n}", { i: app.show.round + 1, n: app.show.plan.length }));
 }
 
 function enterPlay(mode, lvl, roundLabel) {
@@ -685,8 +707,8 @@ function enterPlay(mode, lvl, roundLabel) {
   $("hud-round").textContent = roundLabel;
   app.lastSection = null;
   const look = graphics === "3d" ? " \u00b7 Mouse look \u00b7 Wheel zoom" : "";
-  $("hud-keys").textContent = `WASD move${look} \u00b7 SPACE jump \u00b7 SHIFT dive \u00b7 Q / click grab \u00b7 `
-    + (app.mp ? "T chat \u00b7 ESC menu (the game keeps going)" : "ESC pause");
+  $("hud-keys").textContent = `${keyHint()}${look} \u00b7 `
+    + (app.mp ? t("hint.mpMenu", "T chat · ESC menu (the game keeps going)") : t("hint.pause", "ESC pause"));
   $("hud-level").textContent = lvl.name;
   const best = pbFor(lvl.id);
   $("hud-pb").textContent = best == null ? "--" : `${best.toFixed(2)}s`;
@@ -794,7 +816,7 @@ function setStatus(w) {
     sub = `Your stars \u00b7 ${Math.min(w.finishers.length, w.qualify)} of ${w.qualify} spots taken`;
   } else if (w.type === "team") {
     const me = w.bodies.find((b) => b.id === followId());
-    const names = w.level.team_names;
+    const names = teamLabels(w.level);
     const total = w.paint ? w.paint.length : 0;
     const score = (t) => (w.paint ? `${Math.round((100 * w.teamScore[t]) / total)}%` : w.teamScore[t]);
     big = [...Array(w.teamCount).keys()].map(score).join(" \u2013 ");
@@ -804,10 +826,10 @@ function setStatus(w) {
     big = `${Math.min(w.finishers.length, w.qualify)}/${w.qualify}`;
     // "Spots taken", not "Qualified": under the count, "Qualified" read as if *you* had.
     if (w.human?.finished) sub = w.status === "running" && !app.mp ? "You qualified! · fast-forward" : "You qualified!";
-    else sub = "Spots taken";
+    else sub = t("hud.spotsTaken", "Spots taken");
   } else {
     big = String(w.aliveBodies().length);
-    sub = w.qualify === 1 ? "Left · last one wins" : `Left · ${w.qualify} qualify`;
+    sub = w.qualify === 1 ? t("hud.lastOneWins", "Left · last one wins") : t("hud.leftQualify", "Left · {n} qualify", { n: w.qualify });
     const st = w.recallState?.(w.time);
     if (st && st.phase !== "wait") {
       const R = w.level.recall;
@@ -873,7 +895,7 @@ function handleEvents(events) {
     if (app.mode === "tutorial" && e.id === hid && ["jump", "dive", "checkpoint"].includes(e.type)) app.tutSkills?.add(e.type);
     if (app.mode === "play" && (e.type === "finish" || e.type === "eliminated" || e.type === "left")) {
       const body = byId(e.id);
-      const text = e.type === "finish" ? "qualified!" : e.type === "left" ? "left the game" : "eliminated";
+      const text = e.type === "finish" ? t("feed.qualified", "qualified!") : e.type === "left" ? t("feed.left", "left the game") : t("feed.out", "eliminated");
       if (body) addFeed(body, text, e.type === "finish" ? "good" : "bad");
     }
     if (e.type === "go") banner("GO!");
@@ -881,7 +903,7 @@ function handleEvents(events) {
     else if (e.type === "tag" && e.from === hid) banner("Tail snatched!", "small bad");
     else if (e.type === "goal") {
       const me = byId(hid);
-      const names = app.world.level.team_names;
+      const names = teamLabels(app.world.level);
       banner(`GOAL! ${names[e.team]}`, me && me.team !== e.team ? "bad" : "");
     } else if (e.type === "overtime") banner("Golden goal!", "small");
     else if (e.type === "call") banner(`${app.world.level.recall.names[e.c]}!`);
@@ -889,7 +911,7 @@ function handleEvents(events) {
     else if (e.type === "finish" && e.id === hid) {
       if (app.mode === "tutorial") banner("Finished!");
       else {
-        banner(e.place <= app.world.qualify ? "Qualified!" : "Finished", "");
+        banner(e.place <= app.world.qualify ? t("result.qualified", "Qualified!") : t("result.finished", "Finished"), "");
         if (!app.mp) app.fastForward = true; // skip waiting for the others
       }
     } else if (e.type === "fall" && e.id === hid && app.world.type === "race") {
@@ -897,10 +919,10 @@ function handleEvents(events) {
       if (app.mode === "tutorial") flashTip("You fell! You'll respawn at the last checkpoint you crossed.");
     } else if (e.type === "lifelost" && e.id === hid) {
       banner(e.lives ? `Saved! ${e.lives} ${e.lives === 1 ? "life" : "lives"} left` : "Last life!", "small");
-    } else if (e.type === "eliminated" && e.id === hid) banner("Eliminated!", "bad");
+    } else if (e.type === "eliminated" && e.id === hid) banner(t("result.eliminated", "Eliminated!"), "bad");
     else if (e.type === "end" && app.mode === "play" && app.world.human && !app.world.human.eliminated) {
       const q = app.world.result.playerQualified;
-      if (app.world.type !== "race" || !q) banner(q ? (app.world.qualify === 1 ? "Winner!" : "Survived!") : "Eliminated!", q ? "" : "bad");
+      if (app.world.type !== "race" || !q) banner(q ? (app.world.qualify === 1 ? t("result.winner", "Winner!") : t("result.survived", "Survived!")) : t("result.eliminated", "Eliminated!"), q ? "" : "bad");
     }
   }
 }
@@ -1176,10 +1198,10 @@ function showRoundResult() {
   const last = app.show.round === app.show.plan.length - 1;
   const title = $("result-title");
   if (r.playerQualified) {
-    title.textContent = last ? "Crowned!" : "Qualified!";
+    title.textContent = last ? t("result.crowned", "Crowned!") : t("result.qualified", "Qualified!");
     title.className = "stamp good";
   } else {
-    title.textContent = "Eliminated!";
+    title.textContent = t("result.eliminated", "Eliminated!");
     title.className = "stamp bad";
   }
   $("screen-result").className = `screen showbg ${r.playerQualified ? "mood-win" : "mood-lose"}`;
@@ -1188,7 +1210,7 @@ function showRoundResult() {
   $("result-xp").classList.add("hidden");
   saveRound(cfg.level, r);
   resultFanfare(r.playerQualified, last);
-  $("btn-continue").textContent = r.playerQualified && !last ? "Next round (Space)" : "See results (Space)";
+  $("btn-continue").textContent = r.playerQualified && !last ? t("result.next", "Next round (Space)") : t("result.seeResults", "See results (Space)");
   $("btn-continue").classList.remove("hidden");
   $("btn-result-quit").classList.remove("hidden");
   $("result-next").classList.add("hidden");
@@ -1248,7 +1270,7 @@ function resultDetail(lvl, r, qualified, last, qualify) {
       : `You collected ${me?.score ?? 0} stars.`;
   }
   if (lvl.type === "team") {
-    const names = lvl.team_names, me = w.human;
+    const names = teamLabels(lvl), me = w.human;
     const scores = w.teamScore.map((s, t) => `${names[t]} ${w.paint ? `${Math.round((100 * s) / w.paint.length)}%` : s}`).join(", ");
     const team = me && me.team >= 0 ? names[me.team] : "";
     return qualified ? `${team} team made it through (${scores}).` : `${team} team came last (${scores}).`;
@@ -1289,11 +1311,11 @@ async function finishShow() {
   const title = $("show-title");
   if (!res.won) sfx.showOver();
   if (res.won) {
-    title.textContent = "Crown won!";
+    title.textContent = t("show.won", "Crown won!");
     title.className = "good";
     $("show-detail").textContent = "You beat all 11 rivals across every round. Incredible!";
   } else {
-    title.textContent = "Show over";
+    title.textContent = t("show.over", "Show over");
     title.className = "bad";
     const lvl = app.data.levels[app.show.plan[reached - 1].level];
     $("show-detail").textContent = `You were eliminated in round ${reached} (${lvl.name}).`;
@@ -1539,9 +1561,104 @@ function openSettings() {
     $("set-sens-val").textContent = `${Math.round(settings.sensitivity * 100)}%`;
     $("set-invert").checked = settings.invertY;
     $("set-fps").checked = settings.showFps;
+    const langSel = $("set-lang");
+    if (!langSel.childElementCount) {
+      for (const l of LANGS) langSel.append(new Option(l.name, l.code));
+    }
+    langSel.value = currentLang();
+    $("set-motion").checked = reducedMotion();
+    $("set-symbols").checked = !!settings.symbols;
+    $("set-bigtext").checked = !!settings.bigText;
+    drawKeys();
   };
   draw();
   showScreen("settings");
+}
+
+// ---- settings tabs
+for (const b of $("set-tabs").children) {
+  b.addEventListener("click", () => {
+    b.blur();
+    for (const o of $("set-tabs").children) o.classList.toggle("active", o === b);
+    for (const page of document.querySelectorAll(".set-page")) page.classList.toggle("hidden", page.dataset.page !== b.dataset.tab);
+  });
+}
+
+// ---- key bindings
+const ACTION_NAMES = { up: "Forward", down: "Back", left: "Left", right: "Right", jump: "Jump", dive: "Dive", grab: "Grab / shove" };
+let listening = null;   // {action, slot, button} while waiting for a key
+
+function currentKeys() {
+  const out = {};
+  for (const a of ACTIONS) out[a] = [...((settings.keys || DEFAULT_KEYS)[a] || [])];
+  return out;
+}
+
+function drawKeys() {
+  const box = $("set-keys");
+  box.innerHTML = "";
+  const keys = currentKeys();
+  for (const a of ACTIONS) {
+    const label = document.createElement("span");
+    label.textContent = t(`action.${a}`, ACTION_NAMES[a]);
+    box.append(label);
+    for (const slot of [0, 1]) {
+      const b = document.createElement("button");
+      const code = keys[a][slot];
+      b.className = `key-btn${code ? "" : " empty"}`;
+      b.textContent = code ? keyName(code) : t("settings.noKey", "—");
+      b.addEventListener("click", () => {
+        if (listening) listening.button.classList.remove("listening");
+        listening = { action: a, slot, button: b };
+        b.classList.add("listening");
+        b.textContent = t("settings.pressKey", "Press a key…");
+      });
+      box.append(b);
+    }
+  }
+}
+
+// While choosing a key, catch it before anything else sees it.
+window.addEventListener("keydown", (e) => {
+  if (!listening) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  const { action, slot } = listening;
+  listening = null;
+  if (e.code !== "Escape") {
+    const keys = currentKeys();
+    const same = { ShiftRight: "ShiftLeft", ControlRight: "ControlLeft", AltRight: "AltLeft" };
+    const code = e.code === "Backspace" || e.code === "Delete" ? null : same[e.code] || e.code;
+    if (code) for (const a of ACTIONS) keys[a] = keys[a].map((c) => (c === code ? null : c));   // a key does one thing
+    keys[action][slot] = code;
+    for (const a of ACTIONS) keys[a] = keys[a].filter(Boolean);
+    if (!keys[action].length) keys[action] = [...DEFAULT_KEYS[action]];   // never leave an action without a key
+    settings.keys = keys;
+    saveSettings();
+  }
+  drawKeys();
+}, true);
+
+on("btn-keys-reset", () => { settings.keys = null; saveSettings(); drawKeys(); });
+$("set-lang").addEventListener("change", async (e) => {
+  settings.lang = e.target.value;
+  saveSettings();
+  await setLang(settings.lang);
+  applyI18n();
+  refreshMenu();
+  refreshRoundsPicker();
+  drawKeys();
+});
+$("set-motion").addEventListener("change", (e) => { settings.reducedMotion = e.target.checked; saveSettings(); });
+$("set-symbols").addEventListener("change", (e) => { settings.symbols = e.target.checked; saveSettings(); });
+$("set-bigtext").addEventListener("change", (e) => { settings.bigText = e.target.checked; saveSettings(); });
+
+/** "WASD move · SPACE jump ..." from the player's own keys. */
+function keyHint() {
+  const k = currentKeys();
+  const move = ["up", "left", "down", "right"].map((a) => keyName(k[a][0])).join("");
+  return `${move} ${t("hint.move", "move")} \u00b7 ${keyName(k.jump[0])} ${t("hint.jump", "jump")} \u00b7 `
+    + `${keyName(k.dive[0])} ${t("hint.dive", "dive")} \u00b7 ${keyName(k.grab[0])} / ${t("hint.click", "click")} ${t("hint.grab", "grab")}`;
 }
 $("set-volume").addEventListener("input", (e) => {
   settings.volume = e.target.value / 100;
@@ -1720,7 +1837,7 @@ function joinRoom(code) {
 }
 
 const mpUi = {
-  app, input, api,
+  app, input, api, t,
   onKicked(message) {
     showError(message || "The host removed you from the room.");
     backToMenu();

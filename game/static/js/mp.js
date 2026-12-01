@@ -364,7 +364,7 @@ export class Multiplayer {
     for (const [id, text] of Object.entries(QUICK_CHAT)) {
       const b = document.createElement("button");
       b.className = "chip";
-      b.textContent = this.ui.t ? this.ui.t(`chat.${id}`, text) : text;
+      b.textContent = this.ui.t(`chat.${id}`, text);
       b.addEventListener("click", (e) => { e.currentTarget.blur(); this.chat(id); });
       box.append(b);
     }
@@ -374,7 +374,7 @@ export class Multiplayer {
     if (this.muted.has(msg.from)) return;
     const who = this.room?.players.find((p) => p.id === msg.from)
       || this.round?.roster.find((p) => p.id === msg.from);
-    const text = this.ui.t ? this.ui.t(`chat.${msg.id}`, QUICK_CHAT[msg.id]) : QUICK_CHAT[msg.id];
+    const text = this.ui.t(`chat.${msg.id}`, QUICK_CHAT[msg.id]);
     if (!who || !text) return;
     const log = $("chat-log");
     const li = document.createElement("li");
@@ -470,7 +470,7 @@ export class Multiplayer {
   _play(lvl) {
     const msg = this.round;
     this.ui.renderer().cinematic?.("play");
-    this.ui.enterPlay("play", lvl, `Round ${msg.index + 1} of ${msg.total}`);
+    this.ui.enterPlay("play", lvl, this.ui.t("round.of", "Round {i} of {n}", { i: msg.index + 1, n: msg.total }));
     this.ui.input.enabled = this.canControl();
     if (!this.playing) this.ui.banner("Watching", "small");
   }
@@ -588,11 +588,12 @@ export class Multiplayer {
     let good = false;
     if (mine) {
       good = mine.qualified;
-      title.textContent = good ? (final ? "Crowned!" : "Qualified!") : "Eliminated!";
+      const t = this.ui.t;
+      title.textContent = good ? (final ? t("result.crowned", "Crowned!") : t("result.qualified", "Qualified!")) : t("result.eliminated", "Eliminated!");
       $("result-detail").textContent = this.ui.resultDetail(lvl, mine, good, final, r.qualify);
       $("result-pb").classList.toggle("hidden", !this.ui.isNewBest(lvl, mine.time, good));
     } else {
-      title.textContent = "Round over";
+      title.textContent = this.ui.t("result.roundOver", "Round over");
       const names = msg.qualified.map((id) => this.round?.roster.find((p) => p.id === id)?.name).filter(Boolean);
       $("result-detail").textContent = final && names.length === 1
         ? `${names[0]} wins the crown!`
@@ -628,11 +629,11 @@ export class Multiplayer {
     const winner = msg.winners.length === 1 ? msg.winners[0] : null;
     const title = $("show-title");
     if (you.won) {
-      title.textContent = "Crown won!";
+      title.textContent = this.ui.t("show.won", "Crown won!");
       title.className = "good";
       $("show-detail").textContent = `You beat everyone in room ${this.code}. Incredible!`;
     } else {
-      title.textContent = winner ? `${winner.name} wins!` : "Show over";
+      title.textContent = winner ? this.ui.t("show.wins", "{name} wins!", { name: winner.name }) : this.ui.t("show.over", "Show over");
       title.className = "bad";
       const reached = you.reached === 1 ? "You were knocked out in round 1." : `You reached round ${you.reached}.`;
       $("show-detail").textContent = !you.played

@@ -1,15 +1,30 @@
 // Player input: keyboard, mouse, the on-screen touch controls (touch.js) and
 // gamepads. Jump and dive presses are buffered briefly so a press just before
 // landing still counts.
-const MOVE = {
-  ArrowUp: [0, -1], KeyW: [0, -1],
-  ArrowDown: [0, 1], KeyS: [0, 1],
-  ArrowLeft: [-1, 0], KeyA: [-1, 0],
-  ArrowRight: [1, 0], KeyD: [1, 0],
+/** Default keys for each action (players can change them in Settings → Controls). */
+export const DEFAULT_KEYS = {
+  up: ["KeyW", "ArrowUp"], down: ["KeyS", "ArrowDown"], left: ["KeyA", "ArrowLeft"], right: ["KeyD", "ArrowRight"],
+  jump: ["Space"], dive: ["ShiftLeft", "KeyE"],
+  grab: ["KeyQ"],   // hold to grab, tap to shove (also the left mouse button in play)
 };
-const JUMP = new Set(["Space"]);
-const DIVE = new Set(["ShiftLeft", "ShiftRight", "KeyE"]);
-const GRAB = new Set(["KeyQ"]);           // hold to grab, tap to shove (also the left mouse button in play)
+export const ACTIONS = Object.keys(DEFAULT_KEYS);
+const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+// The two Shift, Ctrl and Alt keys count as one.
+const SAME = { ShiftRight: "ShiftLeft", ControlRight: "ControlLeft", AltRight: "AltLeft" };
+const norm = (code) => SAME[code] || code;
+
+/** A key's name for buttons and hints ("W", "Space", "Left Shift", "↑"). */
+export function keyName(code) {
+  if (!code) return "";
+  const named = { Space: "Space", ShiftLeft: "Shift", ControlLeft: "Ctrl", AltLeft: "Alt", Enter: "Enter", Tab: "Tab",
+    ArrowUp: "\u2191", ArrowDown: "\u2193", ArrowLeft: "\u2190", ArrowRight: "\u2192", Backquote: "`", Minus: "-", Equal: "=",
+    BracketLeft: "[", BracketRight: "]", Semicolon: ";", Quote: "'", Comma: ",", Period: ".", Slash: "/", Backslash: "\\" };
+  if (named[code]) return named[code];
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit\d$/.test(code)) return code.slice(5);
+  if (/^Numpad/.test(code)) return `Num ${code.slice(6)}`;
+  return code;
+}
 const BUFFER = 0.1;
 
 // Gamepad (standard mapping): A jumps, B or X dives, Y or RT grabs, Start pauses,
@@ -31,6 +46,7 @@ export class Input {
     this.enabled = false;
     this.onKey = null; // optional (code) => void for menus
     this.intent = { mx: 0, my: 0, jump: false, dive: false, grab: false, usedJump: false, usedDive: false };
+    this.setBindings(DEFAULT_KEYS);
     this.mouseGrab = false;    // left button held while the mouse is captured
     this.touchGrab = false;    // the on-screen GRAB button
     this.padGrab = false;
@@ -44,13 +60,14 @@ export class Input {
       if (e.target instanceof HTMLInputElement && !["range", "checkbox"].includes(e.target.type)) return;
       if (this.onKey) this.onKey(e.code, e);
       if (!this.enabled) return;
-      if (MOVE[e.code] || JUMP.has(e.code) || DIVE.has(e.code) || GRAB.has(e.code)) e.preventDefault();
+      const action = this.actionOf.get(norm(e.code));
+      if (action) e.preventDefault();
       if (e.repeat) return;
-      this.down.add(e.code);
-      if (JUMP.has(e.code)) this.jumpT = BUFFER;
-      if (DIVE.has(e.code)) this.diveT = BUFFER;
+      this.down.add(norm(e.code));
+      if (action === "jump") this.jumpT = BUFFER;
+      if (action === "dive") this.diveT = BUFFER;
     });
-    window.addEventListener("keyup", (e) => this.down.delete(e.code));
+    window.addEventListener("keyup", (e) => this.down.delete(norm(e.code)));
 
     // Mouse look: counts while the mouse is captured (pointer lock) or while
     // dragging with a button held down.
@@ -68,6 +85,20 @@ export class Input {
     window.addEventListener("mousedown", (e) => { if (e.button === 0 && this.enabled && document.pointerLockElement) this.mouseGrab = true; });
     window.addEventListener("mouseup", (e) => { if (e.button === 0) this.mouseGrab = false; });
     window.addEventListener("blur", () => { this.down.clear(); this.mouseGrab = this.touchGrab = false; });
+  }
+
+  /** Use these keys: {action: [code, code?]}. */
+  setBindings(keys) {
+    this.keys = {};
+    this.actionOf = new Map();
+    for (const a of ACTIONS) {
+      this.keys[a] = (keys?.[a] || DEFAULT_KEYS[a]).filter(Boolean).map(norm).slice(0, 2);
+      for (const c of this.keys[a]) this.actionOf.set(c, a);
+    }
+  }
+
+  held(action) {
+    return this.keys[action].some((c) => this.down.has(c));
   }
 
   // ---- touch controls (touch.js) ----
@@ -118,9 +149,8 @@ export class Input {
   /** Movement + actions for one simulation step. */
   step(dt) {
     let mx = 0, my = 0;
-    for (const code of this.down) {
-      const m = MOVE[code];
-      if (m) { mx += m[0]; my += m[1]; }
+    for (const [dir, [dx, dy]] of Object.entries(DIRS)) {
+      if (this.held(dir)) { mx += dx; my += dy; }
     }
     const it = this.intent;
     if (it.usedJump) this.jumpT = 0;
@@ -137,7 +167,7 @@ export class Input {
     }
     it.jump = this.jumpT > 0;
     it.dive = this.diveT > 0 && !it.jump;
-    it.grab = this.mouseGrab || this.touchGrab || this.padGrab || [...GRAB].some((c) => this.down.has(c));
+    it.grab = this.mouseGrab || this.touchGrab || this.padGrab || this.held("grab");
     this.jumpT = Math.max(0, this.jumpT - dt);
     this.diveT = Math.max(0, this.diveT - dt);
     return it;

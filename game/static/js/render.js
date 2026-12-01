@@ -45,6 +45,8 @@ export class Renderer {
     this.canvas.height = VIEW_H * this.dpr;
   }
 
+  applySettings({ reducedMotion = false } = {}) { this.reduced = reducedMotion; }
+
   /** Turn simulation events into particles and camera shake. */
   consume(events, followId) {
     for (const e of events) {
@@ -52,7 +54,7 @@ export class Renderer {
         case "land": this._burst(e.x, e.y, 6, "#ffffff", 60, 0.35, 3); break;
         case "hit":
           this._burst(e.x, e.y - 16, 10, "#ffe066", 160, 0.4, 3);
-          if (e.id === followId) this.cam.shake = 8;
+          if (e.id === followId && !this.reduced) this.cam.shake = 8;
           break;
         case "bump": this._burst(e.x, e.y - 10, 8, "#ffffff", 120, 0.3, 2.5); break;
         case "finish": this._confetti(e.x, e.y, 40); break;
@@ -795,6 +797,12 @@ export class Renderer {
         ctx.beginPath();
         ctx.ellipse(b.x, b.y + 2, r * 1.15, r * 0.55, 0, 0, TAU);
         ctx.stroke();
+        // The team's shape under the character too (colour-blind friendly).
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 11px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(["\u25CF", "\u25B2", "\u25A0", "\u25C6"][b.team % 4], b.x, b.y + r * 0.6 + 6);
       }
     }
     if (b.tail && !b.falling) {
