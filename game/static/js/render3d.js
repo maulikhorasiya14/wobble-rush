@@ -856,6 +856,7 @@ export class Renderer3D {
     this._facedFor = null;
     this.camPitch = 0.42;
     this.blend = 0;
+    this.blendStart = performance.now();
     this.blendFromPos.copy(this.camPos);
     this.blendFromLook.copy(this.camLook);
     this.orbitTarget = null;
@@ -2289,7 +2290,8 @@ export class Renderer3D {
       c.anim.wasHidden = hidden;
       // Height: the ground under the body (raised floors, ramps) plus its own.
       const x = lerp(b.px ?? b.x, b.x, alpha), y = lerp(b.py ?? b.y, b.y, alpha), z = lerp(b.pz ?? b.z, b.z, alpha) + (b.gz || 0);
-      const show = !hidden && this._inSight(x, y);
+      // The character you're following is always drawn (never lost in the fog).
+      const show = !hidden && (b.id === this._followBody?.id || this._inSight(x, y));
       c.root.visible = show;
       c.shadow.visible = show;
       if (hidden) continue;
@@ -2543,10 +2545,13 @@ export class Renderer3D {
     if (pos.y < 0.6) pos.y = 0.6; // never dip under the floor
     const look = tmpV2.set(p.x + fx * 1.5, pivotY, p.z + fz * 1.5);
     // Glide in from the previous camera (e.g. the intro fly-over) after a mode change.
-    this.blend = Math.min(1, (this.blend ?? 1) + dt / 0.9);
+    // Timed by the clock, not by frames: on a slow device the glide must still end
+    // in under a second, or the camera is left far away from your character.
+    this.blend = Math.min(1, Math.max(this.blend ?? 1, (performance.now() - (this.blendStart ?? 0)) / 900));
     const k = ease(this.blend);
     this.camPos.lerpVectors(this.blendFromPos, pos, k);
     this.camLook.lerpVectors(this.blendFromLook, look, k);
+
   }
 
   // ------------------------------------------------------------ frame
