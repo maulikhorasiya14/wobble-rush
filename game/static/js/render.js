@@ -243,6 +243,12 @@ export class Renderer {
     for (const f of floors) {
       if (f.z > 0 && !rampsDrawn) { this._drawRamps(world, th); rampsDrawn = true; }
       if (f.z > 0) { this._drawBlock(f, th); continue; }
+      if (f.glass) {   // glass: only shows up when someone is close
+        const near = world.bodies.some((b) => !b.hidden && b.x > f.x - 80 && b.x < f.x + f.w + 80 && b.y > f.y - 80 && b.y < f.y + f.h + 80);
+        ctx.fillStyle = near ? "rgba(223,246,255,0.75)" : "rgba(223,246,255,0.06)";
+        ctx.fillRect(f.x, f.y, f.w, f.h);
+        continue;
+      }
       if (!this._visible(f.x, f.y, f.w, f.h + 30)) continue;
       ctx.fillStyle = th.side;
       roundRect(ctx, f.x, f.y + 8, f.w, f.h + 18, 16);
@@ -342,7 +348,54 @@ export class Renderer {
   }
 
   /** Belts, ice, wind, bounce pads and moving platforms (flat things on the floor). */
+  /** Mud, speed strips, low gravity, geysers, lasers, switch plates, bridges and glass. */
+  _drawNewZones(world) {
+    const ctx = this.ctx;
+    for (const z of world.zones) {
+      if (!this._visible(z.x, z.y, z.w, z.h)) continue;
+      if (z.type === "mud") { ctx.fillStyle = "rgba(122,75,42,0.9)"; ctx.fillRect(z.x, z.y, z.w, z.h); }
+      else if (z.type === "boost") {
+        ctx.fillStyle = "rgba(255,210,63,0.85)"; ctx.fillRect(z.x, z.y, z.w, z.h);
+        ctx.fillStyle = "#ffffff";
+        const off = (world.clock * 120) % 40;
+        for (let y = z.y + z.h - off; y > z.y + 10; y -= 40) {
+          for (let x = z.x + 30; x < z.x + z.w - 10; x += 60) {
+            ctx.beginPath(); ctx.moveTo(x - 12, y); ctx.lineTo(x, y - 12); ctx.lineTo(x + 12, y); ctx.lineTo(x, y - 5); ctx.fill();
+          }
+        }
+      } else if (z.type === "lowgrav") { ctx.fillStyle = "rgba(180,124,255,0.25)"; ctx.fillRect(z.x, z.y, z.w, z.h); }
+      else if (z.type === "geyser") {
+        const r = Math.min(z.w, z.h) / 2, n = Math.max(1, Math.round(Math.max(z.w, z.h) / (r * 2.8)));
+        for (let i = 0; i < n; i++) {
+          const t = (i + 0.5) / n;
+          const cx = z.w >= z.h ? z.x + z.w * t : z.x + z.w / 2, cy = z.w >= z.h ? z.y + z.h / 2 : z.y + z.h * t;
+          ctx.fillStyle = "#2b6f9e"; ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.fill();
+          if (z.active || z.soon) {
+            ctx.fillStyle = z.active ? "rgba(143,227,255,0.85)" : "rgba(143,227,255,0.35)";
+            ctx.beginPath(); ctx.ellipse(cx, cy - (z.active ? 40 : 8), r * 0.7, z.active ? 50 : 12, 0, 0, TAU); ctx.fill();
+          }
+        }
+      } else if (z.type === "laser") {
+        ctx.fillStyle = "#2a2440";
+        ctx.fillRect(z.x - 6, z.y - 6, 12, z.h + 12); ctx.fillRect(z.x + z.w - 6, z.y - 6, 12, z.h + 12);
+        if (z.active || (z.soon && Math.sin(world.clock * 40) > 0)) {
+          ctx.fillStyle = z.active ? "#ff2a5a" : "rgba(255,42,90,0.4)";
+          ctx.fillRect(z.x, z.y + z.h / 2 - 3, z.w, 6);
+        }
+      }
+    }
+    for (const s of world.switches) {
+      ctx.fillStyle = s.until > world.time ? "#3ddc97" : "#ff5f5f";
+      ctx.beginPath(); ctx.arc(s.x + s.w / 2, s.y + s.h / 2, Math.min(s.w, s.h) / 2, 0, TAU); ctx.fill();
+    }
+    for (const b of world.bridges) {
+      if (!b.on || (b.warn > 0 && Math.sin(world.clock * 30) < 0)) continue;
+      ctx.fillStyle = "rgba(64,217,255,0.9)"; ctx.fillRect(b.x, b.y, b.w, b.h);
+    }
+  }
+
   _drawExtras(world, th) {
+    this._drawNewZones(world);
     const ctx = this.ctx;
     // Tilting platforms: shaded toward the low side, with an arrow showing the lean.
     for (const t of world.tilts) {

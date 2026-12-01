@@ -90,6 +90,9 @@ export class World {
       ...(z.type === "gust" ? { fx: 0, fy: 0, angle: 0 } : {}),  // calm until the round starts
     }));
     this.pads = (level.pads || []).map((p) => ({ ...p, pulse: 0 }));
+    // Switch plates: stepping on one extends its bridge for a few seconds.
+    this.bridges = (level.bridges || []).map((b) => ({ ...b, on: false, warn: 0 }));
+    this.switches = (level.switches || []).map((s) => ({ ...s, until: -1, pressed: false }));
     this.pendulums = (level.pendulums || []).map((p) => {
       const bx = p.x + p.amp * Math.sin(p.phase || 0);
       return { ...p, bx, pbx: bx, vx: 0 };
@@ -250,6 +253,9 @@ export class World {
       if (x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y + f.h) return true;
     }
     if (this.vertical && this.surfaceTop(x, y) !== null) return true;
+    for (const br of this.bridges) {
+      if (br.on && x >= br.x && x <= br.x + br.w && y >= br.y && y <= br.y + br.h) return true;
+    }
     if (this.moverAt(x, y, ahead)) return true;
     for (const d of this.discs) {
       const dx = x - d.x, dy = y - d.y;
@@ -605,12 +611,28 @@ export class World {
       p.cx = this._pistonX(p, this.time);
       p.vx = (p.cx - p.pcx) / dt;
     }
+    for (const s of this.switches) {
+      s.pressed = this.bodies.some((b) => !b.eliminated && !b.hidden && !b.falling && b.z <= 0
+        && b.x >= s.x && b.x <= s.x + s.w && b.y >= s.y && b.y <= s.y + s.h);
+      if (s.pressed) s.until = this.time + (s.hold ?? 3);
+    }
+    for (const br of this.bridges) {
+      const until = Math.max(-1, ...this.switches.filter((s) => s.bridge === br.id).map((s) => s.until));
+      br.on = this.status === "countdown" ? false : this.time < until;
+      br.warn = br.on ? Math.max(0, 1 - (until - this.time)) : 0;   // retracting soon
+    }
     for (const p of this.popups) {
       p.up = this._popupUp(p, this.time);
       p.rise = Math.max(0, Math.min(1, p.rise + (p.up ? dt : -dt) * 5));
     }
     for (const z of this.zones) {
-      if (z.type === "wind") z.active = ((this.time + (z.phase || 0)) % z.period) < z.period * z.duty;
+      // Timed things: on for `duty` of every `period` seconds (from the round clock, so
+      // every browser agrees without sending anything).
+      if (z.type === "wind" || z.type === "laser" || z.type === "geyser") {
+        const u = ((this.time + (z.phase || 0)) % z.period + z.period) % z.period;
+        z.active = this.status === "running" && u < z.period * z.duty;
+        z.soon = !z.active && u > z.period - 0.6;   // about to switch on: a warning flicker
+      }
       if (z.type === "gust") {
         const cycle = Math.floor((this.time + z.phase) / z.period);
         const into = (this.time + z.phase) - cycle * z.period;
@@ -627,6 +649,8 @@ export class World {
   /** Belts and wind push you along; ice makes you slide. */
   _applyZones(b, dt) {
     b.onIce = false;
+    b.zoneSpeed = 1;
+    b.lowGrav = false;
     if (this.tilts.length && !b.falling && b.z <= 0) {
       const t = this.tiltAt(b.x, b.y);
       if (t) b.x += t.angle * (t.slide ?? 170) * dt; // slide downhill
@@ -635,6 +659,33 @@ export class World {
     for (const z of this.zones) {
       if (b.x < z.x || b.x > z.x + z.w || b.y < z.y || b.y > z.y + z.h) continue;
       if (z.type === "ice") { if (b.z <= 0) b.onIce = true; }
+      else if (z.type === "mud") { if (b.z <= 0) b.zoneSpeed = Math.min(b.zoneSpeed, z.slow ?? 0.5); }
+      else if (z.type === "boost") {
+        if (b.z <= 0) { b.zoneSpeed = Math.max(b.zoneSpeed, z.speed ?? 1.5); b.x += (z.fx || 0) * dt; b.y += (z.fy || 0) * dt; }
+      } else if (z.type === "lowgrav") b.lowGrav = true;
+      else if (z.type === "geyser") {
+        if (z.active && b.z <= 0 && !b.eliminated) {
+          b.vz = z.power ?? 560;
+          b.z = 0.01;
+          b.diving = false;
+          b.squash = 0.6;
+          this.events.push({ type: "geyser", id: b.id, x: b.x, y: b.y });
+        }
+      } else if (z.type === "laser") {
+        if (z.active && b.z < 45 && (b.zapT || 0) <= this.time) {
+          // Zapped: knocked back toward the start, briefly stunned.
+          b.zapT = this.time + 0.8;
+          b.vx = 0;
+          b.vy = z.kick ?? 320;
+          b.vz = 140;
+          b.z = Math.max(b.z, 0.01);
+          b.stun = Math.max(b.stun, 0.45);
+          b.hitT = 0.25;
+          b.diving = false;
+          this.events.push({ type: "hit", id: b.id, x: b.x, y: b.y, dx: 0, dy: 1 });
+          this.events.push({ type: "zap", id: b.id, x: b.x, y: b.y });
+        }
+      }
       else if ((z.type === "conveyor" && b.z <= 0) || ((z.type === "wind" || z.type === "gust") && z.active)) {
         b.x += z.fx * dt;
         b.y += z.fy * dt;
@@ -673,7 +724,7 @@ export class World {
       const m = Math.hypot(mx, my);
       if (m > 1) { mx /= m; my /= m; }
       const held = !!b.heldBy;
-      const maxS = P.max_speed * b.speedMul * (b.grabbing ? P.grab_slow ?? 1 : 1) * (held ? P.held_slow ?? 1 : 1);
+      const maxS = P.max_speed * b.speedMul * (b.zoneSpeed ?? 1) * (b.grabbing ? P.grab_slow ?? 1 : 1) * (held ? P.held_slow ?? 1 : 1);
       if (held && it.jump && ground) {
         // Held: a jump is a wriggle to break free instead (see _updateGrabs).
         it.usedJump = true;
@@ -722,7 +773,7 @@ export class World {
     b.y += b.vy * dt;
     if (this.vertical && !b.falling) this._climb(b, ox, oy);
     if (b.falling) {
-      b.vz -= P.gravity * dt;
+      b.vz -= P.gravity * (b.lowGrav ? 0.38 : 1) * dt;
       b.z += b.vz * dt;
       b.vx *= 0.99;
       b.vy *= 0.99;
@@ -731,7 +782,7 @@ export class World {
       return;
     }
     if (b.z > 0 || b.vz > 0) {
-      b.vz -= P.gravity * dt;
+      b.vz -= P.gravity * (b.lowGrav ? 0.38 : 1) * dt;
       b.z += b.vz * dt;
       if (b.z <= 0) {
         const impact = -b.vz;

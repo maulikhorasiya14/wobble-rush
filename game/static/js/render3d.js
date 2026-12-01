@@ -982,6 +982,7 @@ export class Renderer3D {
     this.sliders = world.sliders.map((s) => this._buildSlider(s));
     this.bumpers = world.bumpers.map((b) => this._buildBumper(b));
     this.zoneViews = world.zones.map((z) => this._buildZone(z));
+    this._buildSwitches(world, th);
     this.padViews = world.pads.map((p) => this._buildPad(p));
     this.pendViews = world.pendulums.map((p) => this._buildPendulum(p));
     this.moverViews = world.movers.map((m) => this._buildMover(m, th));
@@ -1086,6 +1087,7 @@ export class Renderer3D {
     const top = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.42 });
     const side = new THREE.MeshStandardMaterial({ color: th.side, roughness: 0.55 });
     for (const f of floors) {
+      if (f.glass) continue;   // glass floors are drawn by _buildSwitches (they fade in as you near them)
       // A raised floor is a block standing on the ground (or rising from the void).
       const z = (f.z || 0) * S;
       const g = slabGeometry(f.x, f.y, f.w, f.h, 1.6 + z);
@@ -1355,8 +1357,124 @@ export class Renderer3D {
         const fy = along ? z.y + z.h * t : (uy > 0 ? z.y - 30 : z.y + z.h + 30);
         view.fans.push(this._buildFan(fx, fy, Math.atan2(-ux, -uy)));
       }
+    } else if (z.type === "mud" || z.type === "boost" || z.type === "lowgrav") {
+      const look = {
+        mud: { color: 0x7a4b2a, opacity: 0.92, rough: 1 },
+        boost: { color: 0xffd23f, opacity: 0.95, rough: 0.4 },
+        lowgrav: { color: 0xb47cff, opacity: 0.28, rough: 0.2 },
+      }[z.type];
+      const mat = new THREE.MeshStandardMaterial({ color: look.color, roughness: look.rough, transparent: look.opacity < 1, opacity: look.opacity,
+        emissive: z.type === "lowgrav" ? 0x7a3cff : 0x000000, emissiveIntensity: 0.6, depthWrite: z.type !== "lowgrav" });
+      if (z.type === "boost") {
+        mat.map = arrowTexture(z.fx || 0, z.fy || -1, "#ffb300", "#ffffff");
+        mat.map.repeat.set((z.w * S) / 2, (z.h * S) / 2);
+        view.tex = mat.map;
+        const len = Math.hypot(z.fx || 0, z.fy || -1);
+        view.uv = [(z.fx || 0) / len, -(z.fy || -1) / len];
+      }
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set((z.x + z.w / 2) * S, z.type === "lowgrav" ? 0.05 : 0.035, (z.y + z.h / 2) * S);
+      m.receiveShadow = true;
+      this.scene.add(this._own(m));
+      if (z.type === "lowgrav") {   // a glowing column of air
+        const col = new THREE.Mesh(new THREE.BoxGeometry(z.w * S, 6, z.h * S),
+          new THREE.MeshBasicMaterial({ color: 0xc9a6ff, transparent: true, opacity: 0.07, depthWrite: false }));
+        col.position.set((z.x + z.w / 2) * S, 3, (z.y + z.h / 2) * S);
+        this.scene.add(this._own(col));
+      }
+    } else if (z.type === "geyser") {
+      // A row of vents along the strip, each with its own water column.
+      const r = (Math.min(z.w, z.h) / 2) * S;
+      const n = Math.max(1, Math.round(Math.max(z.w, z.h) / (Math.min(z.w, z.h) * 1.4)));
+      const across = z.w >= z.h;
+      const ventMat = new THREE.MeshStandardMaterial({ color: 0x2b6f9e, roughness: 0.6 });
+      const waterMat = new THREE.MeshStandardMaterial({ color: 0x8fe3ff, transparent: true, opacity: 0.7, emissive: 0x3cb8ff, emissiveIntensity: 0.4, side: THREE.DoubleSide });
+      const waterGeo = new THREE.CylinderGeometry(r * 0.7, r * 0.9, 1, 16, 1, true);
+      waterGeo.translate(0, 0.5, 0);
+      view.waters = [];
+      for (let i = 0; i < n; i++) {
+        const t = (i + 0.5) / n;
+        const g = new THREE.Group();
+        g.position.set((across ? z.x + z.w * t : z.x + z.w / 2) * S, 0, (across ? z.y + z.h / 2 : z.y + z.h * t) * S);
+        const vent = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.1, 0.12, 20), ventMat);
+        vent.position.y = 0.06;
+        const water = new THREE.Mesh(waterGeo, waterMat);
+        g.add(vent, water);
+        this.scene.add(this._own(g));
+        view.waters.push(water);
+      }
+    } else if (z.type === "laser") {
+      // A beam between two posts: dim and flickering just before it fires, bright red while on.
+      const g = new THREE.Group();
+      const across = z.w >= z.h;
+      const len = (across ? z.w : z.h) * S;
+      g.position.set((z.x + z.w / 2) * S, 0, (z.y + z.h / 2) * S);
+      if (!across) g.rotation.y = Math.PI / 2;
+      const postMat = new THREE.MeshStandardMaterial({ color: 0x2a2440, metalness: 0.6, roughness: 0.3 });
+      for (const sx of [-1, 1]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 2.4, 10), postMat);
+        post.position.set(sx * len / 2, 1.2, 0);
+        g.add(post);
+      }
+      const beamMat = new THREE.MeshBasicMaterial({ color: 0xff2a5a, transparent: true, opacity: 0.9 });
+      for (const h of [0.45, 1.05, 1.65]) {
+        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, len, 6), beamMat);
+        beam.rotation.z = Math.PI / 2;
+        beam.position.y = h;
+        g.add(beam);
+      }
+      this.scene.add(this._own(g));
+      view.beamMat = beamMat;
     }
     return view;
+  }
+
+  /** Switch plates, the bridges they extend, and glass floors that show up as you get near. */
+  _buildSwitches(world, th) {
+    this.switchViews = world.switches.map((s) => {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(Math.min(s.w, s.h) / 2 * S, Math.min(s.w, s.h) / 2 * S * 1.1, 0.25, 24),
+        new THREE.MeshStandardMaterial({ color: 0xff5f5f, emissive: 0xff2a2a, emissiveIntensity: 0.3 }));
+      m.position.set((s.x + s.w / 2) * S, 0.12, (s.y + s.h / 2) * S);
+      this.scene.add(this._own(m));
+      return { s, m };
+    });
+    this.bridgeViews = world.bridges.map((b) => {
+      const mat = new THREE.MeshStandardMaterial({ color: 0x40d9ff, emissive: 0x1aa6c4, emissiveIntensity: 0.4, transparent: true, opacity: 0.9 });
+      const m = new THREE.Mesh(slabGeometry(b.x, b.y, b.w, b.h, 0.6), mat);
+      this.scene.add(this._own(m));
+      return { b, m, mat };
+    });
+    const glassMat = () => new THREE.MeshPhysicalMaterial({ color: 0xdff6ff, transparent: true, opacity: 0.05, roughness: 0.05, clearcoat: 1, depthWrite: false });
+    this.glassViews = (world.level.floors || []).filter((f) => f.glass).map((f) => {
+      const mat = glassMat();
+      const m = new THREE.Mesh(slabGeometry(f.x, f.y, f.w, f.h, 0.4), mat);
+      this.scene.add(this._own(m));
+      return { f, m, mat };
+    });
+  }
+
+  _syncSwitches(world, dt) {
+    for (const v of this.switchViews || []) {
+      v.m.position.y = v.s.pressed ? 0.04 : 0.12;
+      v.m.material.color.setHex(v.s.until > world.time ? 0x3ddc97 : 0xff5f5f);
+    }
+    for (const v of this.bridgeViews || []) {
+      const flick = v.b.warn > 0 ? (Math.sin(world.clock * 30) > 0 ? 0.35 : 0.9) : 0.9;
+      v.m.visible = v.b.on;
+      v.mat.opacity = flick;
+      v.m.position.y = lerp(v.m.position.y, v.b.on ? 0 : -1.2, damp(10, dt));
+    }
+    const me = this._followBody;
+    for (const v of this.glassViews || []) {
+      // Glass shows up within a few steps of anyone, a little sooner around the camera's player.
+      let near = Infinity;
+      for (const b of world.bodies) {
+        if (b.hidden || b.eliminated) continue;
+        const dx = Math.max(v.f.x - b.x, 0, b.x - (v.f.x + v.f.w)), dy = Math.max(v.f.y - b.y, 0, b.y - (v.f.y + v.f.h));
+        near = Math.min(near, Math.hypot(dx, dy) * (b === me ? 0.7 : 1));
+      }
+      v.mat.opacity = lerp(v.mat.opacity, near < 90 ? 0.75 : 0.04, damp(6, dt));
+    }
   }
 
   _buildFan(x, y, yaw) {
@@ -2070,7 +2188,22 @@ export class Renderer3D {
         });
       }
     }
+    this._syncSwitches(world, dt);
     for (const v of this.zoneViews) {
+      if (v.z.type === "laser") {
+        v.beamMat.opacity = v.z.active ? 0.95 : v.z.soon ? (Math.sin(world.clock * 40) > 0 ? 0.5 : 0.1) : 0.08;
+        continue;
+      }
+      if (v.z.type === "geyser") {
+        const target = v.z.active ? (v.z.power ?? 560) / 90 : v.z.soon ? 0.6 : 0.05;
+        for (const w of v.waters) w.scale.y = lerp(w.scale.y, target * (0.85 + 0.15 * Math.sin(world.clock * 9 + w.id)), damp(v.z.active ? 14 : 4, dt));
+        continue;
+      }
+      if (v.z.type === "boost") {
+        v.tex.offset.x -= v.uv[0] * 1.8 * dt;
+        v.tex.offset.y -= v.uv[1] * 1.8 * dt;
+        continue;
+      }
       if (v.z.type === "gust") {
         const on = v.z.active;
         v.mesh.material.opacity = lerp(v.mesh.material.opacity, on ? 0.32 : 0.08, damp(5, dt));
@@ -2419,6 +2552,7 @@ export class Renderer3D {
   // ------------------------------------------------------------ frame
 
   draw(world, followId, dt, alpha = 1) {
+    this._followBody = world?.bodies.find((b) => b.id === followId) || null;
     if (!world) return;
     dt = Math.min(dt, 0.1);
     // Resize right before rendering (resizing clears the canvas), and pick up

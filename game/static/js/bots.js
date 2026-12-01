@@ -126,6 +126,8 @@ function moveIntent(b, w, dt) {
       if (d > 30 && d < 80 && (dx * b.fx + dy * b.fy) / d > 0.85 && Math.random() < 0.3 + br.skill * 0.5) { it.dive = true; return it; }
     }
   }
+  // A laser that's on (or about to be), or a bridge that isn't out yet: wait for it.
+  if (b.z <= 0 && !b.diving && waitAhead(b, w)) { it.mx = it.my = 0; return it; }
   if (b.z <= 0 && !b.diving) {
     const bar = spinnerThreat(b, w, br);
     if (bar && L.bot_hesitation && !br.engaged) {
@@ -142,6 +144,22 @@ function moveIntent(b, w, dt) {
     it.dive = true;
   }
   return it;
+}
+
+function waitAhead(b, w) {
+  if (!w.bridges.length && !w.zones.some((z) => z.type === "laser")) return false;
+  const sp = Math.hypot(b.vx, b.vy);
+  const ux = sp > 20 ? b.vx / sp : b.fx, uy = sp > 20 ? b.vy / sp : b.fy;
+  for (const d of [24, 44, 64]) {
+    const x = b.x + ux * d, y = b.y + uy * d;
+    for (const z of w.zones) {
+      if (z.type === "laser" && (z.active || z.soon) && x >= z.x && x <= z.x + z.w && y >= z.y - 6 && y <= z.y + z.h + 6) return true;
+    }
+    for (const br of w.bridges) {
+      if (x >= br.x && x <= br.x + br.w && y >= br.y && y <= br.y + br.h) return !br.on || br.warn > 0.5;
+    }
+  }
+  return false;
 }
 
 /** A step too high to walk up but low enough to jump (and pull yourself) onto, just ahead. */
@@ -456,12 +474,12 @@ function waitForPlatform(b, w, br, base) {
   return true;
 }
 
-function airTime(P) {
-  return (2 * P.jump_speed) / P.gravity;
+function airTime(P, b = null) {
+  return (2 * P.jump_speed) / (P.gravity * (b?.lowGrav ? 0.38 : 1));   // low gravity: you float much further
 }
 
 function jumpLands(w, b, ux, uy, speed = w.P.max_speed * b.speedMul) {
-  const air = airTime(w.P);
+  const air = airTime(w.P, b);
   const reach = speed * air;
   return w.safeAt(b.x + ux * reach * 0.9, b.y + uy * reach * 0.9, air)
     && w.safeAt(b.x + ux * reach * 1.08, b.y + uy * reach * 1.08, air + 0.1);
