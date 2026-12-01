@@ -17,3 +17,6 @@ data/save.json
 data/*.bak
 data/guests/
 data/*.tmp
+data/*.db
+data/*.db-wal
+data/*.db-shm

@@ -27,7 +27,7 @@ import time
 import uuid
 from collections import deque
 
-from . import rules, storage
+from . import rules
 from .levels import (BOT_NAMES, LEVELS, MAX_ROOM_PLAYERS, MP_BOT_OPTIONS, MP_ROUND_OPTIONS,
                      PALETTE, make_show)
 
@@ -57,9 +57,9 @@ class Conn:
 
     MAX_SNAPS = 3  # queued snapshots beyond this are dropped (only the newest matter)
 
-    def __init__(self, send_text, save_path: str):
+    def __init__(self, send_text, player_id: str | None):
         self._send_text = send_text
-        self.save_path = save_path
+        self.player_id = player_id  # whose profile this connection saves to (None: nobody's)
         self.id: str | None = None
         self.name = "Player"
         self.color = PALETTE[0]
@@ -158,7 +158,8 @@ class Room:
 class Lobby:
     """All rooms on this server. Every method runs under one lock."""
 
-    def __init__(self, rng: random.Random | None = None, timers: bool = True):
+    def __init__(self, rng: random.Random | None = None, timers: bool = True, db=None):
+        self.db = db              # game.db.Database: where players' progress is saved
         self.rooms: dict[str, Room] = {}
         self.players: dict[str, Conn] = {}  # player id -> connection
         self.lock = threading.RLock()
@@ -219,7 +220,7 @@ class Lobby:
             return conn.send({"t": "error", "message": "That game has ended, so you can't rejoin it."})
         room = old.room
         conn.id, conn.name, conn.color, conn.secret = old.id, old.name, old.color, old.secret
-        conn.save_path = old.save_path
+        conn.player_id = old.player_id
         conn.room, conn.sim = room, old.sim
         if conn.sim is not None:
             conn.sim.owner = conn
@@ -491,13 +492,12 @@ class Lobby:
         room.broadcast(room.state())
 
     def _save_round(self, conn: Conn, res: dict) -> list[dict]:
+        if self.db is None or not conn.player_id:
+            return []
         try:
-            profile = storage.load(conn.save_path)
-            records = rules.round_records(profile, res)
-            if records:
-                storage.save(conn.save_path, profile)
+            records, _ = self.db.update_profile(conn.player_id, lambda p: rules.round_records(p, res))
             return records
-        except OSError:
+        except Exception:  # a storage hiccup must never stop the show
             return []
 
     def _save(self, conn: Conn, rounds: list[dict], plan: list[dict], won: bool) -> dict:
@@ -507,12 +507,12 @@ class Lobby:
             checked = rules.validate_rounds(rounds, plan)
         except ValueError:
             return out  # show cut short (everyone else left): nothing to save
+        if self.db is None or not conn.player_id:
+            return out
         try:
-            profile = storage.load(conn.save_path)
-            out["score"], out["records"] = rules.apply_results(profile, checked, plan)
-            storage.save(conn.save_path, profile)
-            out["profile"] = profile
-        except OSError:
+            (out["score"], out["records"]), out["profile"] = self.db.update_profile(
+                conn.player_id, lambda p: rules.apply_results(p, checked, plan))
+        except Exception:
             pass
         return out
 
@@ -612,7 +612,7 @@ def init_multiplayer(app) -> Lobby:
     # No library pings: they'd be written from another thread (see Conn). The
     # browser sends its own heartbeat instead and reap() drops silent ones.
     app.config.setdefault("SOCK_SERVER_OPTIONS", {"ping_interval": None, "max_message_size": 1 << 20})
-    lobby = Lobby()
+    lobby = Lobby(db=app.extensions["wobble_db"])
     app.extensions["wobble_lobby"] = lobby
     sock = Sock(app)
     sockets: dict[Conn, object] = {}
@@ -636,7 +636,7 @@ def init_multiplayer(app) -> Lobby:
             ws.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         except (AttributeError, OSError):
             pass
-        conn = Conn(ws.send, identity.profile_path())
+        conn = Conn(ws.send, identity.resolve(create=False))
         sockets[conn] = ws
         try:
             while True:

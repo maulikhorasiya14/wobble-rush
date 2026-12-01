@@ -1,4 +1,8 @@
-"""Local save file: player profile, stats and personal bests (JSON on disk)."""
+"""Player profile shape and the old JSON save files.
+
+Profiles now live in the database (game/db.py). The JSON helpers here read the
+save files older versions wrote, so they can be imported once.
+"""
 from __future__ import annotations
 
 import copy
@@ -30,6 +34,11 @@ def _merge(defaults: dict, data: dict) -> dict:
         else:
             out[key] = value
     return out
+
+
+def merge_defaults(data: dict) -> dict:
+    """A full profile: ``data`` with any missing keys filled in from the defaults."""
+    return _merge(DEFAULT_PROFILE, data if isinstance(data, dict) else {})
 
 
 def load(path: str) -> dict:

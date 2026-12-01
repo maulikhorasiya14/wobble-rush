@@ -1427,6 +1427,30 @@ $("set-sens").addEventListener("input", (e) => {
 $("set-invert").addEventListener("change", (e) => { settings.invertY = e.target.checked; saveSettings(); });
 $("set-fps").addEventListener("change", (e) => { settings.showFps = e.target.checked; saveSettings(); });
 
+// ---- moving progress between devices
+function accountNote(text, ok = true) {
+  const out = $("account-out");
+  out.textContent = text;
+  out.classList.toggle("bad", !ok);
+  out.classList.remove("hidden");
+}
+on("btn-code", async () => {
+  try {
+    const { code } = await api.recoveryCode();
+    accountNote(`Your recovery code: ${code} — type it on another device (Settings → Use a code) to carry on there. Getting a new code cancels this one.`);
+  } catch (err) { accountNote(err.message, false); }
+});
+on("btn-restore", () => { $("restore-form").classList.toggle("hidden"); $("restore-code").focus(); });
+$("restore-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    app.profile = await api.restore($("restore-code").value);
+    accountNote(`Welcome back, ${app.profile.name}! Your progress is on this device now.`);
+    $("restore-form").classList.add("hidden");
+    refreshMenu();
+  } catch (err) { accountNote(err.message, false); }
+});
+
 /** A browsable list of every round in the game. */
 function openRounds() {
   const list = $("rounds-list");

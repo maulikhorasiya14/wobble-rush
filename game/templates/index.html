@@ -176,7 +176,18 @@
       <label class="set-row"><span>Mouse sensitivity</span><input id="set-sens" type="range" min="25" max="250" step="5"><b id="set-sens-val"></b></label>
       <label class="set-row check"><span>Invert mouse up/down</span><input id="set-invert" type="checkbox"></label>
       <label class="set-row check"><span>Show FPS counter</span><input id="set-fps" type="checkbox"></label>
-      <p class="muted">Changing the graphics mode reloads the game. Everything is saved on this computer.</p>
+      <div class="set-row account-row"><span>Your progress</span>
+        <div class="account-actions">
+          <button id="btn-code" class="btn small">Get recovery code</button>
+          <button id="btn-restore" class="btn small">Use a code</button>
+        </div>
+      </div>
+      <p id="account-out" class="account-out hidden"></p>
+      <form id="restore-form" class="restore-form hidden">
+        <input id="restore-code" maxlength="16" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" aria-label="Recovery code">
+        <button class="btn small primary" type="submit">Restore</button>
+      </form>
+      <p class="muted">Changing the graphics mode reloads the game. Your progress is saved on the game server; a recovery code carries it to another device.</p>
       <div class="row"><button class="btn primary" data-back>Done</button></div>
     </div>
   </section>

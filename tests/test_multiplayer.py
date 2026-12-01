@@ -4,7 +4,6 @@ import random
 
 import pytest
 
-from game import storage
 from game.levels import MAX_ROOM_PLAYERS, make_show, qualify_counts
 from game.multiplayer import Lobby
 
@@ -12,8 +11,8 @@ from game.multiplayer import Lobby
 class FakeConn:
     """Stands in for a browser connection: records what the server sends."""
 
-    def __init__(self, save_path):
-        self.save_path = save_path
+    def __init__(self, player_id):
+        self.player_id = player_id
         self.id = None
         self.name = "Player"
         self.color = None
@@ -24,7 +23,6 @@ class FakeConn:
         self.owner = None
         self.closed = False
         self.dropped_at = None
-        self.save_path = save_path
 
     def close(self, wait=False):
         self.closed = True
@@ -40,14 +38,13 @@ class FakeConn:
 
 
 @pytest.fixture
-def lobby():
-    return Lobby(rng=random.Random(1), timers=False)
+def lobby(db):
+    return Lobby(rng=random.Random(1), timers=False, db=db)
 
 
 @pytest.fixture
-def conn(tmp_path):
-    n = iter(range(1000))
-    return lambda: FakeConn(str(tmp_path / f"save{next(n)}.json"))
+def conn(db):
+    return lambda: FakeConn(db.new_player())
 
 
 def say(lobby, c, **msg):
@@ -181,10 +178,10 @@ def test_full_show_ends_with_a_winner_and_saves_stats(lobby, conn):
     assert host.last("show_over")["you"]["won"] is False
     assert a.last("room")["phase"] == "lobby"
 
-    saved = storage.load(a.save_path)
+    saved = lobby.db.load_profile(a.player_id)
     assert saved["stats"]["wins"] == 1 and saved["stats"]["shows_played"] == 1
     assert saved["personal_best"]["levels"][race]["best_time"] == 44.0
-    assert storage.load(b.save_path)["stats"]["shows_played"] == 1
+    assert lobby.db.load_profile(b.player_id)["stats"]["shows_played"] == 1
 
 
 def test_host_leaving_mid_round_hands_over_and_restarts(lobby, conn):

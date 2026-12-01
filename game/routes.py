@@ -3,16 +3,31 @@ from __future__ import annotations
 
 import uuid
 
-from flask import Blueprint, current_app, jsonify, make_response, render_template, request
+from flask import Blueprint, current_app, jsonify, render_template, request
 
 from . import identity, rules, storage
 from .levels import LEVELS, PALETTE, ROUND_OPTIONS, game_data, make_show
+from .ratelimit import RateLimiter
 
 bp = Blueprint("game", __name__)
+_restore_limit = RateLimiter(rate=1 / 30, burst=5)   # guessing recovery codes: 5 tries, then 1 per 30 s
 
 
-def _path() -> str:
-    return identity.profile_path()
+def _pid() -> str:
+    return identity.resolve()
+
+
+def _db():
+    return identity.db()
+
+
+def _load() -> dict:
+    return _db().load_profile(_pid())
+
+
+def _update(fn):
+    """Change this player's profile in one transaction; returns (fn's result, profile)."""
+    return _db().update_profile(_pid(), fn)
 
 
 def _error(message: str, status: int = 400):
@@ -21,12 +36,8 @@ def _error(message: str, status: int = 400):
 
 @bp.get("/")
 def index():
-    res = make_response(render_template("index.html"))
-    if not identity.is_local() and identity.guest_id() is None:
-        # A friend joining over the network: give them their own save file.
-        res.set_cookie(identity.GUEST_COOKIE, identity.new_guest_id(),
-                       max_age=5 * 365 * 24 * 3600, samesite="Lax")
-    return res
+    _pid()  # a first visit gets its device identity (cookie) here
+    return render_template("index.html")
 
 
 @bp.get("/api/levels")
@@ -36,13 +47,13 @@ def levels():
 
 @bp.get("/api/profile")
 def get_profile():
-    return jsonify(storage.load(_path()))
+    return jsonify(_load())
 
 
 @bp.post("/api/profile")
 def update_profile():
     data = request.get_json(silent=True) or {}
-    profile = storage.load(_path())
+    changes = {}
     if "name" in data:
         name = data["name"]
         if not isinstance(name, str):
@@ -50,12 +61,12 @@ def update_profile():
         name = " ".join(name.split())[:16]
         if not name or not name.isprintable():
             return _error("name must be 1-16 printable characters")
-        profile["name"] = name
+        changes["name"] = name
     if "color" in data:
         if data["color"] not in PALETTE:
             return _error("unknown colour")
-        profile["color"] = data["color"]
-    storage.save(_path(), profile)
+        changes["color"] = data["color"]
+    _, profile = _update(lambda p: p.update(changes))
     return jsonify(profile)
 
 
@@ -65,17 +76,20 @@ def tutorial_done():
     time = data.get("time")
     if isinstance(time, bool) or not isinstance(time, (int, float)) or not 0 < time <= rules.MAX_TIME:
         return _error("time must be a number of seconds")
-    profile = storage.load(_path())
-    profile["tutorial_done"] = True
-    new_best = rules.update_level_best(profile, "practice", float(time))
-    storage.save(_path(), profile)
+    def done(p):
+        p["tutorial_done"] = True
+        return rules.update_level_best(p, "practice", float(time))
+    new_best, profile = _update(done)
     return jsonify({"profile": profile, "new_best": new_best})
 
 
 @bp.post("/api/profile/reset")
 def reset():
-    profile = storage.reset_progress(storage.load(_path()))
-    storage.save(_path(), profile)
+    def reset_(p):
+        fresh = storage.reset_progress(p)
+        p.clear()
+        p.update(fresh)
+    _, profile = _update(reset_)
     return jsonify(profile)
 
 
@@ -114,10 +128,8 @@ def round_done():
         return _error("time must be a number of seconds")
     if not isinstance(qualified, bool):
         return _error("qualified must be true or false")
-    profile = storage.load(_path())
-    records = rules.round_records(profile, {"level": plan[index]["level"], "qualified": qualified,
-                                            "time": round(float(time), 2)})
-    storage.save(_path(), profile)
+    res = {"level": plan[index]["level"], "qualified": qualified, "time": round(float(time), 2)}
+    records, profile = _update(lambda p: rules.round_records(p, res))
     return jsonify({"records": records, "profile": profile})
 
 
@@ -137,9 +149,7 @@ def results():
         return _error(str(exc))
     if show_id is not None:
         _shows().pop(show_id, None)  # each show can be submitted once
-    profile = storage.load(_path())
-    score, records = rules.apply_results(profile, rounds, plan)
-    storage.save(_path(), profile)
+    (score, records), profile = _update(lambda p: rules.apply_results(p, rounds, plan))
     return jsonify({
         "score": score,
         "won": rules.is_win(rounds, plan),
@@ -147,3 +157,24 @@ def results():
         "profile": profile,
         "level_names": {k: v["name"] for k, v in LEVELS.items()},
     })
+
+
+# ------------------------------------------------------------------ account
+
+@bp.post("/api/account/code")
+def recovery_code():
+    """A new recovery code for this player: type it on another device to carry on there."""
+    return jsonify({"code": _db().new_recovery_code(_pid())})
+
+
+@bp.post("/api/account/restore")
+def restore():
+    """Use a recovery code: this browser becomes that player."""
+    if not _restore_limit.allow(request.remote_addr or "?"):
+        return _error("Too many tries. Wait a minute and try again.", 429)
+    code = (request.get_json(silent=True) or {}).get("code")
+    pid = _db().player_for_code(code) if isinstance(code, str) else None
+    if pid is None:
+        return _error("That recovery code doesn't match any player.")
+    identity.link_device(pid)
+    return jsonify(_db().load_profile(pid))

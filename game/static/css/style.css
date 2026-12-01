@@ -739,3 +739,10 @@ html, body { overscroll-behavior: none; touch-action: manipulation; -webkit-tap-
 body.touch-play #hud-keys, body.touch-play #look-hint { display: none; }
 /* Make room for the pause and full-screen buttons in the top-right corner. */
 body.touch-play .hud-right { right: max(7%, 116px); }
+
+/* ---- recovery code (Settings) */
+.account-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.account-out { background: rgba(255, 255, 255, 0.7); border-radius: 12px; padding: 10px 12px; margin: 6px 0; font-size: 0.92rem; user-select: all; }
+.account-out.bad { background: #ffe1e1; color: #8a1c1c; user-select: auto; }
+.restore-form { display: flex; gap: 8px; margin: 6px 0; }
+.restore-form input { flex: 1; font: inherit; padding: 8px 10px; border-radius: 10px; border: 2px solid #d9d2f5; text-transform: uppercase; letter-spacing: 0.08em; }
