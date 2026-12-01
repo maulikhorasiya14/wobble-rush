@@ -52,7 +52,7 @@ HOST_RESUME_GRACE = 8  # ...shorter for the round host: a browser-run round wait
 SERVER_HOST = "server" # the round "host" id when the server runs the round
 SLOW_LATE = 0.25       # a round host whose worker misses this share of its ticks is too slow
 # Where things are in a state report's body row (see encodeBody in netsync.js).
-ROW_X, ROW_Y, ROW_Z, ROW_FLAGS = 0, 1, 2, 19
+ROW_X, ROW_Y, ROW_Z, ROW_FLAGS = 0, 1, 2, 20
 FLAG_FALLING, FLAG_ELIMINATED = 1 << 1, 1 << 3
 UNFAIR_NOTICE = 40     # rejected reports in a round before the player is told
 EMOTE_GAP = 1.2        # seconds between one player's emotes

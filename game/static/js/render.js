@@ -20,6 +20,7 @@ export function setProgressBarInset(bottom, top = 0) {
 }
 
 const TAU = Math.PI * 2;
+const HEIGHT_K = 0.35;   // classic view: raised things are drawn this much higher up the screen per px of height
 
 export class Renderer {
   constructor(canvas) {
@@ -233,7 +234,13 @@ export class Renderer {
 
   _drawFloors(world, th) {
     const ctx = this.ctx;
-    for (const f of world.level.floors || []) {
+    // Ground-level floors first, then raised ones (lowest first) drawn as blocks.
+    const floors = [...(world.level.floors || [])].sort((a, b) => (a.z || 0) - (b.z || 0));
+    let rampsDrawn = !floors.some((f) => f.z > 0);
+    if (rampsDrawn) this._drawRamps(world, th);
+    for (const f of floors) {
+      if (f.z > 0 && !rampsDrawn) { this._drawRamps(world, th); rampsDrawn = true; }
+      if (f.z > 0) { this._drawBlock(f, th); continue; }
       if (!this._visible(f.x, f.y, f.w, f.h + 30)) continue;
       ctx.fillStyle = th.side;
       roundRect(ctx, f.x, f.y + 8, f.w, f.h + 18, 16);
@@ -719,7 +726,58 @@ export class Renderer {
 
   // ------------------------------------------------------------------ characters
 
+  /** A raised floor: a lighter top shifted up the screen by its height, over its side. */
+  _drawBlock(f, th) {
+    const ctx = this.ctx, lift = f.z * HEIGHT_K;
+    if (!this._visible(f.x, f.y - lift, f.w, f.h + lift + 30)) return;
+    ctx.fillStyle = th.side;
+    roundRect(ctx, f.x, f.y - lift + 8, f.w, f.h + lift + 10, 12);
+    ctx.fill();
+    ctx.fillStyle = "rgba(0,0,0,0.18)";
+    roundRect(ctx, f.x, f.y + f.h - 4, f.w, 16, 8);
+    ctx.fill();
+    ctx.fillStyle = th.floorA;
+    roundRect(ctx, f.x, f.y - lift, f.w, f.h, 12);
+    ctx.fill();
+    ctx.fillStyle = `rgba(255,255,255,${Math.min(0.45, f.z / 300)})`;
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.8)";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+
+  _drawRamps(world, th) {
+    const ctx = this.ctx;
+    for (const r of world.level.ramps || []) {
+      const near = r.y + r.h - r.z0 * HEIGHT_K, far = r.y - r.z1 * HEIGHT_K;
+      if (!this._visible(r.x, Math.min(near, far) - 10, r.w, Math.abs(near - far) + 40)) continue;
+      const g = ctx.createLinearGradient(0, near, 0, far);
+      g.addColorStop(0, th.floorB);
+      g.addColorStop(1, th.floorA);
+      ctx.fillStyle = th.side;
+      ctx.fillRect(r.x, Math.min(near, far), r.w, Math.abs(near - far) + 12);
+      ctx.fillStyle = g;
+      ctx.fillRect(r.x, Math.min(near, far), r.w, Math.abs(near - far));
+      ctx.strokeStyle = "rgba(255,255,255,0.6)";
+      ctx.lineWidth = 2;
+      for (let k = 1; k < 6; k++) {   // ridges across the slope
+        const y = near + (far - near) * (k / 6);
+        ctx.beginPath(); ctx.moveTo(r.x + 8, y); ctx.lineTo(r.x + r.w - 8, y); ctx.stroke();
+      }
+    }
+  }
+
+  /** A character, lifted up the screen by the height of what it stands on. */
   _drawBody(b, world, isFollowed) {
+    const lift = (b.gz || 0) * HEIGHT_K;
+    if (!lift) { this._drawBodyAt(b, world, isFollowed); return; }
+    this.ctx.save();
+    this.ctx.translate(0, -lift);
+    this._drawBodyAt(b, world, isFollowed);
+    this.ctx.restore();
+  }
+
+  _drawBodyAt(b, world, isFollowed) {
     const ctx = this.ctx, r = world.R, P = world.P;
     if (!this._visible(b.x - 40, b.y - 90, 80, 120)) return;
     let scale = 1;

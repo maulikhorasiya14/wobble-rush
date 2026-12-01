@@ -37,7 +37,7 @@ def theme(sky, sea, floor_a, floor_b, side, bar="#ff5757", env="tropical", **ext
 class Course:
     """Collects a course's pieces in distance-from-start coordinates."""
 
-    KINDS = ("floors", "zones", "pads", "popups", "movers", "spinners", "sliders", "bumpers",
+    KINDS = ("floors", "ramps", "zones", "pads", "popups", "movers", "spinners", "sliders", "bumpers",
              "pendulums", "pistons", "discs", "rollers", "doors", "ghosts", "tilts", "logs", "cannons",
              "hammers", "blinks", "bouncers")
 
@@ -54,8 +54,13 @@ class Course:
         self.wide_end = True    # the last floor spans the full width
 
     # ---- pieces (d0 = the start-side edge, d = a centre line)
-    def floor(self, x, d0, w, h):
-        self.parts["floors"].append(("rect", x, d0, w, h, {}))
+    def floor(self, x, d0, w, h, z=0):
+        """A floor; ``z`` > 0 raises it into a solid block that high (see world.js)."""
+        self.parts["floors"].append(("rect", x, d0, w, h, {"z": z} if z else {}))
+
+    def ramp(self, x, d0, w, h, z0, z1):
+        """A slope from height z0 (start side) to z1 (finish side)."""
+        self.parts["ramps"].append(("rect", x, d0, w, h, {"z0": z0, "z1": z1}))
 
     def rect_item(self, part, x, d0, w, h, **extra):
         self.parts[part].append(("rect", x, d0, w, h, extra))
@@ -887,6 +892,119 @@ def bumper_islands(c, n=3):
     c.d += GAP
 
 
+# ----------------------------------------------------------------- height
+# Sections that climb and drop. Physics (world.js): you walk up steps of up to
+# 14 px, a jump lifts your feet about 60 px, and you can pull yourself onto a
+# ledge whose top is up to 30 px above your feet, so jumping climbs ~90 px.
+STEP = 12          # stair rise (walkable)
+LEDGE = 40         # a ledge you jump onto
+
+
+@section("Stair climb")
+def stair_climb(c, steps=6, depth=46, top=320, down=300, walk=360):
+    """Stairs up to a narrow raised walkway (fall off the sides and you're out of
+    this section), then a long ramp back down."""
+    c.checkpoint(c.d + 40)
+    c.floor(LEFT, c.d, WIDE, 140)
+    c.d += 140
+    z = 0
+    for _ in range(steps):
+        z += STEP
+        c.floor(LEFT, c.d, WIDE, depth, z=z)
+        c.d += depth
+    c.floor(MID - walk / 2, c.d, walk, top, z=z)
+    c.checkpoint(c.d + 40, spread=walk / 2 - 40)
+    c.waypoint(c.d + top / 2, spread=walk / 2 - 50)
+    c.d += top
+    c.ramp(LEFT, c.d, WIDE, down, z, 0)
+    c.d += down
+    c.floor(LEFT, c.d, WIDE, 80)
+    c.d += 80
+    c.waypoint(c.d - 20)
+
+
+@section("Ledge climb")
+def ledge_climb(c, heights=(LEDGE, 2 * LEDGE, 3 * LEDGE, 4 * LEDGE), depth=150, drops=(100, 50)):
+    """Block after block, each a jump higher; then drop down the terraces."""
+    c.checkpoint(c.d + 40)
+    c.floor(LEFT, c.d, WIDE, 120)
+    c.d += 120
+    for i, h in enumerate(heights):
+        c.floor(LEFT, c.d, WIDE, depth, z=h)
+        if i == 1:
+            c.checkpoint(c.d + 40)
+        c.waypoint(c.d + depth / 2)
+        c.d += depth
+    for h in drops:
+        c.floor(LEFT, c.d, WIDE, 140, z=h)
+        c.d += 140
+    c.floor(LEFT, c.d, WIDE, 100)
+    c.d += 100
+    c.waypoint(c.d - 20)
+
+
+@section("Tower hops", needs="ground", ends="gap")
+def tower_hops(c, heights=(30, 60, 90, 60, 30), size=200, gap=60):
+    """Pillars of different heights over the void: jump up, across and down."""
+    xs = (MID - 70, MID + 70, MID - 40, MID + 70, MID - 70)   # each overlaps the next a little
+    for i, h in enumerate(heights):
+        c.d += gap
+        x = xs[i % len(xs)] - size / 2
+        c.floor(x, c.d, size, 160, z=h)
+        if i == 0:
+            c.checkpoint(c.d + 40, spread=size / 2 - 40, x=x + size / 2)
+        c.waypoint(c.d + 80, spread=size / 2 - 50, x=x + size / 2)
+        c.d += 160
+    c.d += gap
+
+
+@section("Sky bridge")
+def sky_bridge(c, rise=90, ramp=300, length=560, width=170):
+    """Up a ramp onto a narrow bridge high over nothing, then down again."""
+    c.checkpoint(c.d + 40)
+    c.floor(LEFT, c.d, WIDE, 100)
+    c.d += 100
+    c.ramp(LEFT, c.d, WIDE, ramp, 0, rise)
+    c.d += ramp
+    c.floor(MID - width / 2, c.d, width, length, z=rise)
+    c.checkpoint(c.d + 40, spread=width / 2 - 40)
+    c.waypoint(c.d + length / 2, spread=width / 2 - 40)
+    c.d += length
+    c.ramp(LEFT, c.d, WIDE, ramp, rise, 0)
+    c.d += ramp
+    c.floor(LEFT, c.d, WIDE, 100)
+    c.checkpoint(c.d + 40)
+    c.d += 100
+    c.waypoint(c.d - 20)
+
+
+@section("Drop zone")
+def drop_zone(c, top=150, ramp=320, step=50, depth=170):
+    """A ramp up to a lookout, then terraces that drop away under you, left
+    and right, down to the ground: a gap between them means you jump down."""
+    c.checkpoint(c.d + 40)
+    c.floor(LEFT, c.d, WIDE, 100)
+    c.d += 100
+    c.ramp(LEFT, c.d, WIDE, ramp, 0, top)
+    c.d += ramp
+    c.floor(LEFT, c.d, WIDE, 140, z=top)
+    c.checkpoint(c.d + 40)
+    c.d += 140
+    z, side = top, -1
+    while z > step:
+        z -= step
+        c.d += 30
+        x = (LEFT if side < 0 else LEFT + WIDE - 360)
+        c.floor(x, c.d, 360, depth, z=z)
+        c.waypoint(c.d + depth / 2, spread=130, x=x + 180)
+        c.d += depth
+        side = -side
+    c.d += 30
+    c.floor(LEFT, c.d, WIDE, 120)
+    c.d += 120
+    c.waypoint(c.d - 20)
+
+
 def _fix_movers(level):
     """Lifts are stored by their centre line and slide sideways by ``amp``."""
     out = []
@@ -1068,6 +1186,31 @@ CROWN_SUMMIT = make(
     goal="Grab the crown at the top before anyone else!",
 )
 
+STAIRWAY_SCRAMBLE = make(
+    "stairway_scramble", "Stairway Scramble",
+    "A snowy mountain to climb: icy stairs up to a narrow ridge, ledges to jump and pull "
+    "yourself onto, a bridge high over the valley and terraces that drop away under your feet.",
+    theme(["#7fb8ff", "#f4fbff"], "#9ad4ff", "#ffffff", "#e6f3ff", "#7d9bb8", "#ff5757", env="snow"),
+    [start, (stair_climb, {"title": "Icy stairs"}), (sliders, {"n": 2}), ledge_climb, (snow_bridge, {"length": 700}),
+     (sky_bridge, {"title": "Ridge bridge"}), tilt_platforms, drop_zone, (log_hurdles, {"title": "Snow logs", "length": 700}),
+     (spinner_field, {"title": "Snowflake spinners", "big": False}), finish],
+    bot_pace=0.82,
+)
+
+TOWER_TREK = make(
+    "tower_trek", "Tower Trek",
+    "Across the rooftops of a neon city: hop between towers of every height, scale the "
+    "skyline ledges, cross a skybridge and drop down the terraces to the street.",
+    theme(["#1b1452", "#ff6fd8"], "#3a1c71", "#e8e4ff", "#d4ccff", "#6c5ce7", "#40d9ff", env="future"),
+    [start, (popup_field, {"rows": 2}), tower_hops, (ledge_climb, {"title": "Skyline ledges"}),
+     (blink_bridge, {"rows": 4, "title": "Glass walk"}), (sky_bridge, {"title": "Skybridge", "width": 150}),
+     (stair_climb, {"title": "Neon stairs", "walk": 300}), (hammer_walk, {"n": 4, "title": "Rooftop hammers"}),
+     (twister_discs, {"title": "Spinning helipads"}),
+     (drop_zone, {"title": "Rooftop drop"}), finish],
+    bot_pace=0.82,
+)
+
 RACES = (SPIN_SPRINT, CONVEYOR_CANYON, BOUNCE_BAY, FROSTY_SLOPES, HAMMER_HALL, DRIFT_LIFTS,
-         GUSTY_GORGE, TURNTABLE_TRAIL, PISTON_PASS, NEON_NEXUS, SKY_SPIRES, LAGOON_LEAP, TIDAL_RUN)
+         GUSTY_GORGE, TURNTABLE_TRAIL, PISTON_PASS, NEON_NEXUS, SKY_SPIRES, LAGOON_LEAP, TIDAL_RUN,
+         STAIRWAY_SCRAMBLE, TOWER_TREK)
 FINAL_RACES = (CROWN_SUMMIT,)

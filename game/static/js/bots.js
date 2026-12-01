@@ -137,11 +137,24 @@ function moveIntent(b, w, dt) {
       }
     }
     if (!bar) br.engaged = false;
-    if (bar || gapAhead(b, w, br) || logAhead(b, w, br)) it.jump = true;
+    if (bar || gapAhead(b, w, br) || logAhead(b, w, br) || ledgeAhead(b, w)) it.jump = true;
   } else if (b.z > 0 && !b.diving && b.vz < 60 && shouldDive(b, w)) {
     it.dive = true;
   }
   return it;
+}
+
+/** A step too high to walk up but low enough to jump (and pull yourself) onto, just ahead. */
+function ledgeAhead(b, w) {
+  if (!w.vertical) return false;
+  const sp = Math.hypot(b.vx, b.vy);
+  const ux = sp > 20 ? b.vx / sp : b.fx, uy = sp > 20 ? b.vy / sp : b.fy;
+  const feet = b.gz + b.z;
+  for (const d of [18, 34, 52]) {
+    const top = w.surfaceTop(b.x + ux * d, b.y + uy * d);
+    if (top !== null && top > feet + 14) return top <= feet + 88;
+  }
+  return false;
 }
 
 function trackStuck(b, w, br, dt) {

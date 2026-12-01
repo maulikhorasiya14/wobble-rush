@@ -488,6 +488,8 @@ SLOTS = {
     "turntable_trail": ["middle"],  # too punishing as a first round
     "piston_pass": ["opener", "middle"],
     "lagoon_leap": ["opener", "middle"],
+    "stairway_scramble": ["middle"],   # climbing courses: not as a first round
+    "tower_trek": ["middle"],
     "neon_nexus": ["middle"],
     "tidal_run": ["opener", "middle"],
     "pattern_panic": ["middle"],

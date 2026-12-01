@@ -254,6 +254,37 @@ function slabGeometry(x, y, w, h, depth, radius = 0.7, bevel = 0.22) {
   return g;
 }
 
+/** A ramp: a sloped block from height z0 (start side, large y) up/down to z1. */
+function rampMesh(r, topMat, sideMat) {
+  const x0 = r.x * S, x1 = (r.x + r.w) * S, zNear = (r.y + r.h) * S, zFar = r.y * S;
+  const h0 = r.z0 * S, h1 = r.z1 * S, base = -1.6;
+  const P = [
+    [x0, h0, zNear], [x1, h0, zNear], [x1, h1, zFar], [x0, h1, zFar],          // top
+    [x0, base, zNear], [x1, base, zNear], [x1, base, zFar], [x0, base, zFar],  // bottom
+  ];
+  // Each face's corners counter-clockwise seen from outside; material 0 = top, 1 = sides.
+  const faces = [
+    [[0, 1, 2, 3], 0],
+    [[4, 0, 3, 7], 1], [[1, 5, 6, 2], 1], [[4, 5, 1, 0], 1], [[3, 2, 6, 7], 1], [[7, 6, 5, 4], 1],
+  ];
+  const pos = [], uv = [];
+  const g = new THREE.BufferGeometry();
+  for (const [quad, mat] of faces) {
+    const start = pos.length / 3;
+    const [a, b, c, d] = quad.map((i) => P[i]);
+    for (const v of [a, c, b, a, d, c]) { pos.push(...v); uv.push(v[0], -v[2]); }
+    g.addGroup(start, 6, mat);
+  }
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  g.computeVertexNormals();
+  const two = (mat) => { const c = mat.clone(); c.side = THREE.DoubleSide; return c; };
+  const m = new THREE.Mesh(g, [two(topMat), two(sideMat)]);
+  m.receiveShadow = true;
+  m.castShadow = true;
+  return m;
+}
+
 function starShape(r = 0.16) {
   const s = new THREE.Shape();
   for (let i = 0; i < 10; i++) {
@@ -576,8 +607,9 @@ function animateCharacter(c, b, x, y, z, dt, clock, P) {
   const sh = c.shadow;
   sh.visible = !b.falling && R.visible;
   if (sh.visible) {
-    const h = clamp(z / 160, 0, 1);
-    sh.position.set(x * S, 0.03, y * S);
+    const gz = b.gz || 0;
+    const h = clamp((z - gz) / 160, 0, 1);
+    sh.position.set(x * S, gz * S + 0.03, y * S);
     const sc = 1 - h * 0.45;
     sh.scale.set(sc, sc, sc);
   }
@@ -1035,12 +1067,16 @@ export class Renderer3D {
     const top = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.42 });
     const side = new THREE.MeshStandardMaterial({ color: th.side, roughness: 0.55 });
     for (const f of floors) {
-      const g = slabGeometry(f.x, f.y, f.w, f.h, 1.6);
+      // A raised floor is a block standing on the ground (or rising from the void).
+      const z = (f.z || 0) * S;
+      const g = slabGeometry(f.x, f.y, f.w, f.h, 1.6 + z);
       const m = new THREE.Mesh(g, [top, side]);
+      m.position.y = z;
       m.receiveShadow = true;
       m.castShadow = true;
       this.static.add(this._own(m));
     }
+    for (const r of world.level.ramps || []) this.static.add(this._own(rampMesh(r, top, side)));
   }
 
   _buildTiles(world, th) {
@@ -2098,7 +2134,8 @@ export class Renderer3D {
       const hidden = b.hidden || b.eliminated;
       if (hidden && !c.anim.wasHidden && b.hidden) this.particles.confetti(c.root.position, 14);
       c.anim.wasHidden = hidden;
-      const x = lerp(b.px ?? b.x, b.x, alpha), y = lerp(b.py ?? b.y, b.y, alpha), z = lerp(b.pz ?? b.z, b.z, alpha);
+      // Height: the ground under the body (raised floors, ramps) plus its own.
+      const x = lerp(b.px ?? b.x, b.x, alpha), y = lerp(b.py ?? b.y, b.y, alpha), z = lerp(b.pz ?? b.z, b.z, alpha) + (b.gz || 0);
       const show = !hidden && this._inSight(x, y);
       c.root.visible = show;
       c.shadow.visible = show;
@@ -2221,8 +2258,10 @@ export class Renderer3D {
     if (!f) f = world.bodies.filter((b) => !b.hidden && !b.eliminated).sort((a, b) => a.y - b.y)[0];
     const target = new THREE.Vector3(this.center.x, 0, this.center.z);
     if (f) {
-      // Ground-level target: the camera doesn't bob up and down with every jump.
-      target.set(lerp(f.px ?? f.x, f.x, alpha) * S, 0, lerp(f.py ?? f.y, f.y, alpha) * S);
+      // Ground-level target: the camera doesn't bob up and down with every jump,
+      // but it does follow the ground up stairs and ledges (smoothly).
+      this.camGz = lerp(this.camGz ?? 0, (f.gz || 0) * S, Math.min(1, dt * 3));
+      target.set(lerp(f.px ?? f.x, f.x, alpha) * S, this.camGz, lerp(f.py ?? f.y, f.y, alpha) * S);
       // Goal Rush: start out looking toward the goal your team attacks.
       if (L.ball && this.mode === "play" && this._facedFor !== world && f.team >= 0) {
         this._facedFor = world;

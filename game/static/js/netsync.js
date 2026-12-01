@@ -45,10 +45,10 @@ const PREVIOUS = {
 };
 
 const BODY_NUM = ["x", "y", "z", "vx", "vy", "vz", "fx", "fy", "stun", "walk", "squash", "hitT", "fallT", "lives", "finishTime",
-  "score", "team", "immune", "hb"];   // hb: 1 + index of whoever holds this body (0: nobody)
+  "score", "team", "immune", "hb", "gz"];   // hb: 1 + index of whoever holds this body (0: nobody)
 const BODY_FLAG = ["diving", "falling", "finished", "eliminated", "hidden", "sliding", "crown", "onGround", "onIce", "ballistic", "tail",
   "grabKey", "grabbing"];
-const BLEND = new Set(["x", "y", "z", "walk", "fx", "fy", "fallT"]);
+const BLEND = new Set(["x", "y", "z", "gz", "walk", "fx", "fy", "fallT"]);
 const TILE_STATE = { solid: 0, crack: 1, gone: 2 };
 const TILE_NAME = ["solid", "crack", "gone"];
 
@@ -58,7 +58,7 @@ export const LOCAL_EVENTS = new Set(["jump", "dive", "land", "hit", "pad", "fall
 export const SHARED_EVENTS = new Set(["jump", "dive", "land", "hit", "pad", "fall", "respawn", "bump", "struggle"]);
 /** Body fields a browser is in charge of for its own character. */
 export const OWN_FIELDS = ["x", "y", "z", "vx", "vy", "vz", "fx", "fy", "stun", "walk", "squash", "hitT", "fallT", "lives",
-  "diving", "falling", "sliding", "onGround", "onIce", "ballistic", "grabKey"];
+  "diving", "falling", "sliding", "onGround", "onIce", "ballistic", "grabKey", "gz"];
 
 const r1 = (v) => Math.round(v * 10) / 10;
 const r3 = (v) => Math.round(v * 1000) / 1000;

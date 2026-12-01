@@ -53,6 +53,8 @@ def standable(level):
     ] + [
         {"x": t["x"], "y": t["y"], "w": t["w"], "h": t["h"]} for t in level.get("tilts", [])
     ] + [
+        {"x": r["x"], "y": r["y"], "w": r["w"], "h": r["h"]} for r in level.get("ramps", [])
+    ] + [
         # Disappearing platforms come back every few seconds.
         {"x": p["x"], "y": p["y"], "w": p["w"], "h": p["h"]} for p in level.get("blinks", [])
     ] + ghost_tiles(level)
@@ -354,3 +356,49 @@ def test_team_rounds_only_with_enough_players(players):
                 if LEVELS[r["level"]]["type"] == "team":
                     assert entering >= TEAM_MIN_PLAYERS, (players, plan)
                 entering = r["qualify"]
+
+
+
+# ---------------------------------------------------------------- height
+
+MAX_STEP = 14          # world.js STEP_UP: walk up without jumping
+JUMP_UP = 60           # a standing jump lifts your feet this high
+MANTLE = 30            # ...and you can pull yourself onto a ledge this far above them
+
+
+def heights(level, span):
+    """(height at the start-side edge, height at the far edge) of a floor or ramp."""
+    for r in level.get("ramps", []):
+        if (r["x"], r["y"], r["w"], r["h"]) == (span["x"], span["y"], span["w"], span["h"]):
+            return r["z0"], r["z1"]
+    for f in level.get("floors", []):
+        if (f["x"], f["y"], f["w"], f["h"]) == (span["x"], span["y"], span["w"], span["h"]):
+            return f.get("z", 0), f.get("z", 0)
+    return 0, 0
+
+
+@pytest.mark.parametrize("level", [l for l in race_levels() if l.get("ramps") or any(f.get("z") for f in l["floors"])],
+                         ids=lambda l: l["id"])
+def test_heights_are_climbable(level):
+    """Every rise on the way to the finish is a step, a jump or a jump and a pull-up."""
+    spans = standable(level)
+    for a in spans:
+        for b in spans:
+            if a is b or not can_reach(level, a, b):
+                continue
+            _, top_a = heights(level, a)
+            start_b, _ = heights(level, b)
+            rise = start_b - top_a
+            gap = a["y"] - (b["y"] + b["h"])
+            limit = MAX_STEP if gap <= 0 and rise <= MAX_STEP else JUMP_UP + MANTLE
+            if gap > 0:
+                limit = JUMP_UP   # across a gap you need to land on it, not climb its side
+            assert rise <= limit, (level["id"], a, b, rise)
+
+
+def test_ramps_are_walkable_and_stairs_are_steps():
+    from game.courses import STAIRWAY_SCRAMBLE
+    for r in STAIRWAY_SCRAMBLE["ramps"]:
+        assert abs(r["z1"] - r["z0"]) / r["h"] <= 0.6, "no ramp steeper than about 30 degrees"
+    zs = sorted({f.get("z", 0) for f in STAIRWAY_SCRAMBLE["floors"]})
+    assert max(zs) >= 120 and 0 in zs

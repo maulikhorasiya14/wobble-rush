@@ -47,6 +47,8 @@ def standable(level: dict) -> list[tuple]:
     out = [_rect(f["x"], f["y"], f["w"], f["h"]) for f in level.get("floors") or []]
     for m in level.get("movers") or []:
         out.append(_rect(m["x"] - m["amp"] - m["w"] / 2, m["y"], m["w"] + 2 * m["amp"], m["h"]))
+    for r in level.get("ramps") or []:
+        out.append(_rect(r["x"], r["y"], r["w"], r["h"]))
     for d in level.get("discs") or []:
         out.append(_rect(d["x"] - d["r"], d["y"] - d["r"], 2 * d["r"], 2 * d["r"]))
     for key in ("tilts", "blinks", "popups"):

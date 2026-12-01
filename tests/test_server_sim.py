@@ -78,7 +78,7 @@ def test_a_server_run_round_finishes_and_ends_the_show(lobby, conn, monkeypatch)
     while y > 380 and time.monotonic() - t0 < 5:
         now = time.monotonic()
         y = 720 - 220 * (now - t0)
-        row = [200, round(y, 1), 0, 0, -220, 0, 0, -1] + [0] * 11 + [1 << 7]
+        row = [200, round(y, 1), 0, 0, -220, 0, 0, -1] + [0] * 12 + [1 << 7]
         say(lobby, a, t="state", at=round(now, 3), s=row, ev=[])
         time.sleep(0.05)
     assert wait_for(lambda: "round_result" in a.kinds(), 5), "the server decides the round"

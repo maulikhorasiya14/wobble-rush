@@ -6,6 +6,30 @@ const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rand = (a, b) => a + Math.random() * (b - a);
 const NO_INTENT = Object.freeze({ mx: 0, my: 0, jump: false, dive: false, grab: false });
+const STEP_UP = 14;   // a step you walk up without jumping
+const MANTLE = 30;    // how far below a ledge's top you can still pull yourself up
+
+/** A body's height above the ground plane: its ground's height plus its own. */
+const absZ = (b) => (b.gz || 0) + b.z;
+
+/** Raised floors (floors with z > 0) and ramps, as surfaces with a height. */
+function buildSurfaces(level) {
+  const out = [];
+  for (const f of level.floors || []) {
+    if (f.z > 0) out.push({ x0: f.x, y0: f.y, x1: f.x + f.w, y1: f.y + f.h, z: f.z });
+  }
+  for (const r of level.ramps || []) {
+    // z0 at the start-side edge (bottom, large y), z1 at the far edge.
+    out.push({ x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.h, z0: r.z0, z1: r.z1, ramp: true });
+  }
+  return out;
+}
+
+function surfaceHeight(s, x, y) {
+  if (!s.ramp) return s.z;
+  const u = (s.y1 - y) / (s.y1 - s.y0);   // 0 at the start side, 1 at the far side
+  return s.z0 + (s.z1 - s.z0) * Math.min(1, Math.max(0, u));
+}
 
 export class World {
   /**
@@ -94,6 +118,10 @@ export class World {
     this.doors = buildDoors(level.doors || [], rng);
     this.ghosts = buildGhosts(level.ghosts || [], rng);
     this.tilts = (level.tilts || []).map((t) => ({ ...t, angle: 0, vel: 0 }));
+    // Height: raised floors (floors with a z) and ramps. Courses without any keep
+    // the original flat physics (every body's ground stays at 0).
+    this.surfaces = buildSurfaces(level);
+    this.vertical = this.surfaces.length > 0;
     this.logCfg = level.logs || [];
     this.logT = this.logCfg.map((c, i) => c.phase ?? i * 0.7);
     this.logs = []; // rolling logs: {id, y, x0, x1, r, speed, rot}
@@ -135,6 +163,7 @@ export class World {
 
     const spawns = this._spawnPoints(roster.length);
     this.bodies = roster.map((p, i) => this._makeBody(p, spawns[i], teamOf.get(p.id) ?? -1));
+    if (this.vertical) for (const b of this.bodies) b.gz = this.groundAt(b.x, b.y);
     this.paint = this.tiles && level.tiles.paint ? new Int8Array(this.tiles.list.length).fill(-1) : null;
     if (level.team_spawns) this._teamSpawns();
     if (this.game === "tag") {
@@ -170,6 +199,7 @@ export class World {
       // Grabbing: who this body holds / is held by (ids), timers and the key state.
       grab: null, heldBy: null, hb: 0, grabbing: false, grabKey: false, grabPrev: false,
       grabT: 0, grabCd: 0, grabImm: 0, struggle: 0,
+      gz: 0,   // height of the ground this body stands on (its z is measured from it)
       brain: p.isHuman ? null : makeBrain(skill),
     };
   }
@@ -219,6 +249,7 @@ export class World {
     for (const f of this.level.floors || []) {
       if (x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y + f.h) return true;
     }
+    if (this.vertical && this.surfaceTop(x, y) !== null) return true;
     if (this.moverAt(x, y, ahead)) return true;
     for (const d of this.discs) {
       const dx = x - d.x, dy = y - d.y;
@@ -686,8 +717,10 @@ export class World {
 
   _integrate(b, dt) {
     const P = this.P;
+    const ox = b.x, oy = b.y;
     b.x += b.vx * dt;
     b.y += b.vy * dt;
+    if (this.vertical && !b.falling) this._climb(b, ox, oy);
     if (b.falling) {
       b.vz -= P.gravity * dt;
       b.z += b.vz * dt;
@@ -749,6 +782,7 @@ export class World {
         b.y = rand(s.y, s.y + s.h);
       }
       b.z = 90; // drop back in from above
+      b.gz = this.vertical ? this.groundAt(b.x, b.y) : 0;
       b.px = b.x; b.py = b.y; b.pz = b.z;
       b.stun = 0;
       b.fx = 0; b.fy = -1;
@@ -759,6 +793,7 @@ export class World {
       b.x = sp.x;
       b.y = sp.y;
       b.z = 90;
+      b.gz = this.vertical ? this.groundAt(b.x, b.y) : 0;
       b.px = b.x; b.py = b.y; b.pz = b.z;
       b.stun = 0;
       b.tileOn = null;
@@ -771,6 +806,7 @@ export class World {
       b.x = spot.x;
       b.y = spot.y;
       b.z = 90;
+      b.gz = this.vertical ? this.groundAt(b.x, b.y) : 0;
       b.px = b.x; b.py = b.y; b.pz = b.z;
       b.stun = 0;
       this.events.push({ type: "respawn", id: b.id, x: b.x, y: b.y });
@@ -973,7 +1009,7 @@ export class World {
       for (let j = i + 1; j < act.length; j++) {
         const a = act[i], b = act[j];
         const dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy;
-        if (d2 >= minD * minD || Math.abs(a.z - b.z) > 28) continue;
+        if (d2 >= minD * minD || Math.abs(absZ(a) - absZ(b)) > 28) continue;
         const d = Math.sqrt(d2) || 0.01;
         const nx = dx / d, ny = dy / d;
         // Characters moved by another browser don't get pushed here; they push others.
@@ -993,6 +1029,66 @@ export class World {
         if (b.diving && !a.diving) { a.stun = Math.max(a.stun, 0.3); a.hitT = 0.2; }
       }
     }
+  }
+
+  // ---------------------------------------------------------------- height
+
+  /** The highest raised surface at (x, y) (its top), or null where there is none. */
+  surfaceTop(x, y) {
+    let top = null;
+    for (const s of this.surfaces) {
+      if (x < s.x0 || x > s.x1 || y < s.y0 || y > s.y1) continue;
+      const h = surfaceHeight(s, x, y);
+      if (top === null || h > top) top = h;
+    }
+    return top;
+  }
+
+  /**
+   * What you'd stand on at (x, y) with your feet at height ``feet``: the top of
+   * the highest raised surface you're above (or can step onto), else ground
+   * level 0 where there is floor. Raised surfaces are solid blocks down to the
+   * ground (you can't walk under them).
+   */
+  groundAt(x, y, feet = Infinity) {
+    const top = this.surfaceTop(x, y);
+    if (top !== null && top <= feet + STEP_UP) return top;
+    return top === null ? 0 : top;   // (higher than you: a wall, see _climb)
+  }
+
+  /**
+   * After a move: walk up steps and ramps, drop off edges, climb onto ledges
+   * you jump at, and stop at walls too high to climb.
+   */
+  _climb(b, ox, oy) {
+    const feet = b.gz + b.z;
+    const top = this.surfaceTop(b.x, b.y);
+    if (top !== null && top > feet + STEP_UP) {
+      // A ledge: jumping at it (or just short of the top) pulls you up.
+      if (b.z > 2 && top - feet <= MANTLE && !b.diving) {
+        b.gz = top;
+        b.z = 0;
+        b.vz = 0;
+        b.ballistic = false;
+        b.squash = 0.6;
+        this.events.push({ type: "climb", id: b.id, x: b.x, y: b.y });
+        return;
+      }
+      // A wall: slide along it if you can, else stop.
+      const okX = this._standable(b.x, oy, feet), okY = this._standable(ox, b.y, feet);
+      if (okX) { b.y = oy; b.vy = 0; } else if (okY) { b.x = ox; b.vx = 0; } else { b.x = ox; b.y = oy; b.vx = b.vy = 0; }
+    }
+    const g = top !== null && top <= feet + STEP_UP ? top : (top === null ? 0 : b.gz);
+    if (g !== b.gz) {
+      b.z = Math.max(0, feet - g);   // up a step: stay on top; off an edge: now in the air
+      b.gz = g;
+      if (b.z > 0) b.onGround = false;
+    }
+  }
+
+  _standable(x, y, feet) {
+    const top = this.surfaceTop(x, y);
+    return top === null || top <= feet + STEP_UP;
   }
 
   // ---------------------------------------------------------------- grabbing
@@ -1067,7 +1163,7 @@ export class World {
   }
 
   _grabbable(b, t, reach) {
-    if (t === b || t.eliminated || t.hidden || t.falling || t.finished || Math.abs(t.z - b.z) > 30) return false;
+    if (t === b || t.eliminated || t.hidden || t.falling || t.finished || Math.abs(absZ(t) - absZ(b)) > 30) return false;
     return Math.hypot(t.x - b.x, t.y - b.y) <= reach;
   }
 
@@ -1293,7 +1389,7 @@ export class World {
     for (const o of this.bodies) {
       if (o === b || o.eliminated || o.hidden || o.falling) continue;
       const dx = b.x - o.x, dy = b.y - o.y, d2 = dx * dx + dy * dy;
-      if (d2 >= minD * minD || Math.abs(o.z - b.z) > 28) continue;
+      if (d2 >= minD * minD || Math.abs(absZ(o) - absZ(b)) > 28) continue;
       const d = Math.sqrt(d2) || 0.01;
       const nx = dx / d, ny = dy / d;
       // Other people are shown a moment in the past, so ease apart from them
@@ -1412,7 +1508,7 @@ export class World {
       for (const h of act) {
         if (!h.tail || h.immune > 0 || h === a) continue;
         const reach = 2 * this.R + (a.diving ? 20 : 6);
-        if (Math.abs(a.z - h.z) > 40 || Math.hypot(a.x - h.x, a.y - h.y) > reach) continue;
+        if (Math.abs(absZ(a) - absZ(h)) > 40 || Math.hypot(a.x - h.x, a.y - h.y) > reach) continue;
         h.tail = false;
         a.tail = true;
         a.immune = 3;   // a moment to get away before it can be taken back
