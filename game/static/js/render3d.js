@@ -6,6 +6,7 @@
 import * as THREE from "../vendor/three/three.module.min.js";
 import { drawProgressBar, setViewAspect, VIEW_W, VIEW_H } from "./render.js";
 import { buildScenery, envOf } from "./scenery.js";
+import { elevatorHeight } from "./world.js";
 import { dressCharacter, poseCharacter, showEmote, updateCosmetics, updateEmote } from "./cosmetics3d.js";
 
 const S = 1 / 20;          // world pixels -> scene units
@@ -984,6 +985,13 @@ export class Renderer3D {
     this.bumpers = world.bumpers.map((b) => this._buildBumper(b));
     this.zoneViews = world.zones.map((z) => this._buildZone(z));
     this._buildSwitches(world, th);
+    this.elevatorViews = (world.level.elevators || []).map((e) => {
+      const m = new THREE.Mesh(slabGeometry(e.x, e.y, e.w, e.h, 1.2),
+        [new THREE.MeshStandardMaterial({ color: 0xffd23f, roughness: 0.4 }), new THREE.MeshStandardMaterial({ color: 0x8a6cc9 })]);
+      m.castShadow = m.receiveShadow = true;
+      this.scene.add(this._own(m));
+      return { e, m };
+    });
     this.padViews = world.pads.map((p) => this._buildPad(p));
     this.pendViews = world.pendulums.map((p) => this._buildPendulum(p));
     this.moverViews = world.movers.map((m) => this._buildMover(m, th));
@@ -1252,6 +1260,11 @@ export class Renderer3D {
       const end = new THREE.Mesh(capGeo, barMat);
       end.castShadow = true;
       pivot.add(bar, end);
+      if (s.tall) {   // a turnstile: tall paddles you can't jump, only time
+        pivot.position.y = 1.25;
+        bar.scale.y = end.scale.y = 7;
+        end.scale.x = end.scale.z = 1;
+      }
       rotor.add(pivot);
       arms.push({ pivot, bar, end });
     }
@@ -1356,7 +1369,8 @@ export class Renderer3D {
         const t = (i + 0.5) / count;
         const fx = along ? (ux > 0 ? z.x - 30 : z.x + z.w + 30) : z.x + z.w * t;
         const fy = along ? z.y + z.h * t : (uy > 0 ? z.y - 30 : z.y + z.h + 30);
-        view.fans.push(this._buildFan(fx, fy, Math.atan2(-ux, -uy)));
+        if (z.jet) view.fans.push(this._buildNozzle(fx, fy, Math.atan2(-ux, -uy)));
+        else view.fans.push(this._buildFan(fx, fy, Math.atan2(-ux, -uy)));
       }
     } else if (z.type === "mud" || z.type === "boost" || z.type === "lowgrav") {
       const look = {
@@ -1404,6 +1418,23 @@ export class Renderer3D {
         this.scene.add(this._own(g));
         view.waters.push(water);
       }
+    } else if (z.type === "stomper") {
+      // A heavy block on two rails that slams down onto the strip.
+      const g = new THREE.Group();
+      const block = new THREE.Mesh(new THREE.BoxGeometry(z.w * S * 0.96, 1.4, z.h * S * 0.96),
+        new THREE.MeshStandardMaterial({ color: 0xff8c42, metalness: 0.3, roughness: 0.45 }));
+      block.castShadow = true;
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(z.w * S * 0.97, 0.25, z.h * S * 0.97),
+        new THREE.MeshStandardMaterial({ map: stripeTexture("#ffd23f", "#2a2440") }));
+      stripe.position.y = 0.6;   // hazard stripes on top, where the camera sees them
+      block.add(stripe);
+      g.add(block);
+      g.position.set((z.x + z.w / 2) * S, 0, (z.y + z.h / 2) * S);
+      const shadow = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, depthWrite: false }));
+      shadow.position.set((z.x + z.w / 2) * S, 0.04, (z.y + z.h / 2) * S);
+      this.scene.add(this._own(g), this._own(shadow));
+      view.block = block;
+      view.shadow = shadow;
     } else if (z.type === "laser") {
       // A beam between two posts: dim and flickering just before it fires, bright red while on.
       const g = new THREE.Group();
@@ -1476,6 +1507,19 @@ export class Renderer3D {
       }
       v.mat.opacity = lerp(v.mat.opacity, near < 90 ? 0.75 : 0.04, damp(6, dt));
     }
+  }
+
+  /** A water-jet nozzle (wind zones with ``jet``): sprays across the path when on. */
+  _buildNozzle(x, y, yaw) {
+    const g = new THREE.Group();
+    g.position.set(x * S, 0, y * S);
+    g.rotation.y = yaw;
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 1.2, 12), new THREE.MeshStandardMaterial({ color: 0x2b6f9e, metalness: 0.4 }));
+    body.rotation.x = Math.PI / 2;
+    body.position.y = 0.7;
+    g.add(body);
+    this.scene.add(this._own(g));
+    return { g, blades: new THREE.Group() };
   }
 
   _buildFan(x, y, yaw) {
@@ -2191,6 +2235,12 @@ export class Renderer3D {
     }
     this._syncSwitches(world, dt);
     for (const v of this.zoneViews) {
+      if (v.z.type === "stomper") {
+        const down = v.z.active ? 0.75 : v.z.soon ? 3.2 : 4.2;   // hovers high, jolts before it drops
+        v.block.position.y = lerp(v.block.position.y || 4.2, down, damp(v.z.active ? 30 : 5, dt));
+        v.shadow.material.opacity = v.z.active ? 0.45 : v.z.soon ? 0.35 : 0.12;
+        continue;
+      }
       if (v.z.type === "laser") {
         v.beamMat.opacity = v.z.active ? 0.95 : v.z.soon ? (Math.sin(world.clock * 40) > 0 ? 0.5 : 0.1) : 0.08;
         continue;
@@ -2228,15 +2278,18 @@ export class Renderer3D {
         v.tex.offset.x -= v.uv[0] * 1.5 * dt;
         v.tex.offset.y -= v.uv[1] * 1.5 * dt;
         for (const f of v.fans) f.blades.rotation.z += (on ? 18 : 1.5) * dt;
-        if (on && Math.random() < dt * 14) {
+        if (on && Math.random() < dt * (v.z.jet ? 60 : 14)) {
           const z = v.z;
           this.particles.emit({
-            x: (z.x + Math.random() * z.w) * S, y: 0.4 + Math.random() * 2.5, z: (z.y + Math.random() * z.h) * S,
-            vx: z.fx * S * 4, vz: z.fy * S * 4, vy: 0, life: 0.7, size: 0.09, color: 0xffffff, drag: 0,
+            x: (z.x + Math.random() * z.w) * S, y: (v.z.jet ? 0.3 + Math.random() * 1.2 : 0.4 + Math.random() * 2.5), z: (z.y + Math.random() * z.h) * S,
+            vx: z.fx * S * 4, vz: z.fy * S * 4, vy: v.z.jet ? 1.5 : 0, life: 0.7, size: v.z.jet ? 0.16 : 0.09,
+            color: v.z.jet ? 0x8fe3ff : 0xffffff, drag: 0,
           });
         }
       }
     }
+    // Elevators: blocks that rise and fall on the round clock.
+    for (const v of this.elevatorViews || []) v.m.position.y = elevatorHeight(v.e, world.time) * S;
     world.pads.forEach((p, i) => {
       const v = this.padViews[i];
       v.top.scale.y = 1 + p.pulse * 2.5;

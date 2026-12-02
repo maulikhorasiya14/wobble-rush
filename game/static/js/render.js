@@ -19,6 +19,7 @@ export function setProgressBarInset(bottom, top = 0) {
   barTopInset = Math.max(0, top || 0);
 }
 
+import { elevatorHeight } from "./world.js";
 const TAU = Math.PI * 2;
 const HEIGHT_K = 0.35;   // classic view: raised things are drawn this much higher up the screen per px of height
 
@@ -375,6 +376,9 @@ export class Renderer {
             ctx.beginPath(); ctx.ellipse(cx, cy - (z.active ? 40 : 8), r * 0.7, z.active ? 50 : 12, 0, 0, TAU); ctx.fill();
           }
         }
+      } else if (z.type === "stomper") {
+        ctx.fillStyle = z.active ? "rgba(90,84,112,0.95)" : z.soon ? "rgba(0,0,0,0.35)" : "rgba(0,0,0,0.12)";
+        ctx.fillRect(z.x, z.y, z.w, z.h);
       } else if (z.type === "laser") {
         ctx.fillStyle = "#2a2440";
         ctx.fillRect(z.x - 6, z.y - 6, 12, z.h + 12); ctx.fillRect(z.x + z.w - 6, z.y - 6, 12, z.h + 12);
@@ -383,6 +387,11 @@ export class Renderer {
           ctx.fillRect(z.x, z.y + z.h / 2 - 3, z.w, 6);
         }
       }
+    }
+    for (const e of world.level.elevators || []) {
+      const lift = elevatorHeight(e, world.time) * HEIGHT_K;
+      ctx.fillStyle = "#8a6cc9"; ctx.fillRect(e.x, e.y - lift + 6, e.w, e.h + lift);
+      ctx.fillStyle = "#ffd23f"; ctx.fillRect(e.x, e.y - lift, e.w, e.h);
     }
     for (const s of world.switches) {
       ctx.fillStyle = s.until > world.time ? "#3ddc97" : "#ff5f5f";

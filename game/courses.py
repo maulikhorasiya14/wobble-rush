@@ -37,7 +37,7 @@ def theme(sky, sea, floor_a, floor_b, side, bar="#ff5757", env="tropical", **ext
 class Course:
     """Collects a course's pieces in distance-from-start coordinates."""
 
-    KINDS = ("floors", "ramps", "bridges", "switches", "zones", "pads", "popups", "movers", "spinners", "sliders", "bumpers",
+    KINDS = ("floors", "ramps", "elevators", "bridges", "switches", "zones", "pads", "popups", "movers", "spinners", "sliders", "bumpers",
              "pendulums", "pistons", "discs", "rollers", "doors", "ghosts", "tilts", "logs", "cannons",
              "hammers", "blinks", "bouncers")
 
@@ -1017,6 +1017,90 @@ def glass_path(c, steps=8, size=130, gap=0):
     c.d += 60
 
 
+@section("Turnstile hall")
+def turnstile_hall(c, n=3, gap=340, speed=0.9):
+    """Giant turnstiles fill the hall: paddles too tall to jump, so slip through
+    the gap between two of them at the right moment."""
+    length = 200 + n * gap
+    c.checkpoint(c.d + 40)
+    c.floor(LEFT, c.d, WIDE, length)
+    for i in range(n):
+        # Two turnstiles side by side, turning against each other: their paddles
+        # meet in the middle and sweep you forward if you dare the seam, or time
+        # a dash through a gap between paddles.
+        for side in (-1, 1):
+            c.point_item("spinners", c.d + 200 + i * gap, x=MID + side * 165, arm=150, arms=3,
+                         speed=speed * side * (1 + 0.1 * i), thick=18, hub=22, tall=True)
+        c.waypoint(c.d + 200 + i * gap - 170)
+    c.d += length
+    c.waypoint(c.d - 20)
+
+
+@section("Elevator shaft")
+def elevator_shaft(c, steps=3, rise=130, depth=200, lift=180, period=4.0):
+    """Ledges far too high to jump: step onto the elevator while it's down, ride
+    it up and hop off at the top. Miss it and wait for the next trip."""
+    c.checkpoint(c.d + 40)
+    c.floor(LEFT, c.d, WIDE, 160)
+    c.d += 160
+    z = 0
+    for i in range(steps):
+        c.rect_item("elevators", LEFT, c.d, WIDE, lift, z0=z, z1=z + rise, period=period, phase=i * 1.3)
+        c.d += lift
+        z += rise
+        c.floor(LEFT, c.d, WIDE, depth, z=z)
+        if i == 0:
+            c.checkpoint(c.d + 40)
+        c.waypoint(c.d + depth / 2)
+        c.d += depth
+    c.ramp(LEFT, c.d, WIDE, max(360, z * 2), z, 0)
+    c.d += max(360, z * 2)
+    c.floor(LEFT, c.d, WIDE, 80)
+    c.d += 80
+    c.waypoint(c.d - 20)
+
+
+@section("Stomper alley")
+def stomper_alley(c, rows=5, gap=210, period=2.4):
+    """Three lanes of heavy stompers slam down in turn: there's always one lane
+    that's safe this beat. Read the shadows and dodge across."""
+    length = 200 + rows * gap
+    c.checkpoint(c.d + 40)
+    c.floor(LEFT, c.d, WIDE, length)
+    lane = WIDE / 3
+    for i in range(rows):
+        for k in range(3):
+            c.rect_item("zones", LEFT + k * lane + 6, c.d + 150 + i * gap, lane - 12, 110, type="stomper",
+                        period=period, duty=0.3, phase=((k + i) % 3) * period / 3)
+        if i == rows // 2:
+            c.checkpoint(c.d + 150 + i * gap - 50)
+    c.d += length
+    c.waypoint(c.d - 20)
+
+
+@section("Water-jet pier")
+def jet_pier(c, length=1100, width=220, every=230, period=2.4):
+    """A narrow pier over the sea while water jets blast across it from the
+    sides in turn. Stop, brace, go."""
+    c.checkpoint(c.d + 40)
+    c.floor(LEFT, c.d, WIDE, 120)
+    c.d += 120
+    c.floor(MID - width / 2, c.d, width, length)
+    c.checkpoint(c.d + 40, spread=width / 2 - 40)
+    n = int((length - 120) // every)
+    for i in range(n):
+        side = 1 if i % 2 else -1
+        c.rect_item("zones", MID - width / 2 - 40, c.d + 100 + i * every, width + 80, 110, type="wind", jet=True,
+                    fx=side * 300, fy=0, period=period, duty=0.45, phase=i * 0.6)
+        if i == n // 2:
+            c.checkpoint(c.d + 100 + i * every - 40, spread=width / 2 - 40)
+    c.waypoint(c.d + length / 2, spread=width / 2 - 40)
+    c.d += length
+    c.floor(LEFT, c.d, WIDE, 100)
+    c.d += 100
+    c.waypoint(c.d - 20)
+
+
 # Gameplay category of every section builder: no two in a row, and every race
 # leans on its own signature category (tests/test_levels.py checks both).
 CATEGORY = {
@@ -1046,6 +1130,7 @@ CATEGORY = {
     "stair_climb": "climb", "ledge_climb": "climb", "tower_hops": "climb", "sky_bridge": "climb", "drop_zone": "climb",
     # wind: pushed by the weather
     "wind_path": "wind", "wind_islands": "wind", "gust_gauntlet": "wind",
+    "turnstile_hall": "timing", "stomper_alley": "timing", "elevator_shaft": "climb", "jet_pier": "balance",
 }
 
 
@@ -1215,144 +1300,139 @@ def make(level_id, name, description, theme_, parts, **extra):
 # sections; no section repeats within a race, and the shared basics (island
 # hops, stepping stones...) only turn up in a few races each.
 
-# Every race is 4-5 long subsections, each a different kind of challenge (see
-# CATEGORY), built around the race's own signature mechanic, from an easy
-# warm-up to a final spike. No two subsections in a row share a category, and
-# no module is used by more than three races (tests/test_levels.py).
+# Every race is 4 long subsections, each built around its own obstacle family
+# (see section_families: what's actually in it), and no family appears in more
+# than two races, so every race plays differently. Consecutive subsections are
+# different kinds of challenge (CATEGORY). tests/test_levels.py enforces it all.
 
 SPIN_SPRINT = make(
     "spin_sprint", "Spin Sprint",
-    "Everything spins on these palm-tree islands: weave through a spinner field, ride out the spinning "
-    "bumpers, find a gap in a forest of spinners, cross a spinning bridge and outrun the giant sweeper.",
+    "Everything turns on these palm-tree islands: jump the spinning bars, ride the turntables, time your "
+    "way through the giant turnstiles and keep your balance on the rocking platforms.",
     theme(["#38b6ff", "#d9f6ff"], "#2fd4c8", "#fff0c2", "#ffe39a", "#e09a4a", "#ff5fa2", env="tropical"),
-    [start, (spinner_field, {"length": 1400, "speed": 1.4}), (bumper_carousel, {"length": 1300, "speed": 1.0, "title": "Spinning bumpers"}),
-     (spinner_forest, {"rows": 6}), (spin_bridge, {"length": 1200, "speed": 2.2}),
-     (giant_sweeper, {"length": 1300}), finish],
+    [start, (spinner_field, {"length": 1500, "speed": 1.5}), (disc_hops, {"n": 5, "title": "Turntables"}),
+     (turnstile_hall, {"n": 5}), (tilt_platforms, {"n": 4, "title": "Rocking platforms"}), finish],
     bot_pace=0.8, bot_hesitation=0.5, bot_stumble=0.2, signature="timing",
 )
 
 CONVEYOR_CANYON = make(
     "conveyor_canyon", "Conveyor Canyon",
-    "A factory of choices: pick the belt that carries you forward, hop between drifting belt islands, "
-    "press the buttons that slide out bridges, dodge the crate cannons and race through the speed lanes.",
+    "A factory of choices: pick the belt that carries you forward, dodge the pop-up blocks, press the "
+    "buttons that slide out bridges and cross the gantry high above the factory floor.",
     theme(["#2f6fd6", "#cfe8ff"], "#2a4a7a", "#e6eef8", "#cbd9ea", "#4a5d7a", "#ff8c42", env="future"),
-    [start, (conveyor_lanes, {"length": 1100}), (belt_islands, {"n": 6}), (switch_bridges, {"n": 4}),
-     (cannon_alley, {"title": "Crate cannons", "length": 1300}), (mud_lanes, {"bands": 7, "title": "Speed lanes"}), finish],
+    [start, (conveyor_lanes, {"length": 1500}), (popup_field, {"rows": 7, "title": "Press floor"}),
+     (switch_bridges, {"n": 5}), (sky_bridge, {"length": 1200, "title": "Gantry bridge"}), finish],
     bot_pace=0.78, signature="route",
 )
 
 BOUNCE_BAY = make(
     "bounce_bay", "Bounce Bay",
-    "Life in the air: bounce pads fling you across the bay, beach balls bounce you around, a chain of "
-    "springs, a crumbling pier, and water spouts that blast you up to the lookout.",
+    "Life on the water: bounce pads fling you across the bay, spray jets try to knock you off the pier, "
+    "giant beach balls bounce all around you and the old jetty crumbles under your feet.",
     theme(["#4fc3ff", "#eafcff"], "#1fc8e8", "#fff6d6", "#ffeab0", "#e0b066", "#ff5fa2", env="water"),
-    [start, pad_jump, (bouncer_field, {"n": 7, "title": "Beach balls", "color": "#ffd23f"}),
-     (bounce_chain, {"hops": 6}), (crumble_bridge, {"rows": 14}), (geyser_climb, {"title": "Water spouts", "steps": 4}), finish],
+    [start, (pad_jump, {"launch": 360, "land": 420}), (jet_pier, {"length": 1400, "title": "Spray pier"}),
+     (bouncer_field, {"n": 9, "title": "Beach balls", "color": "#ffd23f"}), (crumble_bridge, {"rows": 14, "title": "Crumbling jetty"}), finish],
     bot_pace=0.76, signature="aerial",
 )
 
 HAMMER_HALL = make(
     "hammer_hall", "Hammer Hall",
-    "Precision under pressure in a candy castle: time the swinging hammers on the walkway, land on "
-    "hammer-swept islands, slip past giant hammers, balance on beams, then dash through the crushers.",
+    "A candy castle of hammers: a carousel of spinning hammers, beams with hammers sweeping over them, "
+    "great swinging hammers on the walkway, and the castle elevators up to the top.",
     theme(["#7f6bff", "#ffe6fb"], "#b47cff", "#efe6ff", "#e0d2ff", "#8a6cc9", "#ffd23f", env="candy"),
-    [start, (hammer_walk, {"n": 5}), (hammer_islands, {"n": 4}), (big_hammers, {"n": 3}),
-     (beam_walk, {"length": 820, "hammers": False}), (piston_corridor, {"pairs": 5, "title": "The crushers"}), finish],
+    [start, (hammer_carousel, {"length": 1300, "speed": 1.15}), (beam_walk, {"length": 1300, "title": "Hammer beams"}),
+     (hammer_walk, {"n": 7, "title": "Swinging hammers"}), (elevator_shaft, {"steps": 3, "title": "Castle elevators"}), finish],
     bot_pace=0.75, signature="timing",
 )
 
 TURNTABLE_TRAIL = make(
     "turntable_trail", "Turntable Trail",
-    "A candy land on the move: ride spinning turntables, dodge bouncing gumballs, hop between drifting "
-    "candy lifts, pick the right mystery door and keep your feet on the bumper carousel.",
+    "A candy land on the move: ride the spinning turntables, keep your feet on the bumper carousel, slip "
+    "past the swinging lollipops and pick the right mystery door.",
     theme(["#ff9ad5", "#fff1f8"], "#ff8fd0", "#ffe0f0", "#ffcce6", "#c4588f", "#5b8cff", env="candy"),
-    [start, (disc_hops, {"n": 5, "title": "Turntables"}),
-     (bouncer_field, {"n": 8, "title": "Gumball bounce", "color": "#b47cff", "r": 46}),
-     (lift_chain, {"n": 4, "title": "Candy lifts"}), (mystery_doors, {"rows": 6}),
-     (bumper_carousel, {"length": 1600}), finish],
+    [start, (disc_hops, {"n": 5, "title": "Candy turntables"}), (bumper_carousel, {"length": 1600}),
+     (hammer_walk, {"n": 6, "title": "Swinging lollipops"}), (mystery_doors, {"rows": 6}), finish],
     bot_pace=0.85, signature="ride",
 )
 
 PISTON_PASS = make(
     "piston_pass", "Piston Pass",
-    "A test track of machines: read the pop-up blocks, find the one safe path through the trust tiles, "
-    "time the laser gates, hop the stepping stones and survive the piston plaza.",
+    "A test track of machines: dodge the stompers lane by lane, find the one safe path through the trust "
+    "tiles, survive the piston plaza and ride the launch pads to the finish.",
     theme(["#1fb5ff", "#e0f7ff"], "#1d3f6e", "#e3f6ff", "#cdeeff", "#4a90b8", "#ff5757", env="future"),
-    [start, (popup_field, {"rows": 7}), (trust_tiles, {"rows": 10}), (laser_gates, {"rows": 10}), (stones, {"rows": 8}),
-     (piston_plaza, {"rows": 8}), finish],
+    [start, (stomper_alley, {"rows": 7}), (trust_tiles, {"rows": 10}), (piston_plaza, {"rows": 7}),
+     (pad_jump, {"title": "Launch pads"}), finish],
     bot_pace=0.75, signature="timing",
 )
 
 LAGOON_LEAP = make(
     "lagoon_leap", "Lagoon Leap",
-    "A day at the lagoon: beach balls bounce along the sand, a riptide belt sweeps you along, geysers "
-    "shoot you up the rocks, driftwood rolls down the jetty and the express pier carries you home.",
+    "A day at the lagoon: beach balls bounce along the sand, water jets blast across the narrow pier, "
+    "driftwood rolls down the jetty and geysers shoot you up the rocks.",
     theme(["#57d0ff", "#f0fdff"], "#13b5c9", "#d4fff4", "#b5f5e6", "#3aa794", "#ff8c42", env="water"),
-    [start, (bouncer_field, {"title": "Beach balls", "color": "#ffd23f", "n": 9}), (belt_sprint, {"title": "Riptide", "length": 1800}),
-     (geyser_climb, {"title": "Geyser rocks", "steps": 3}), (log_hurdles, {"title": "Driftwood", "every": 1.8, "length": 1400}),
-     (express_bridge, {"title": "Express pier", "length": 1400}), finish],
-    bot_pace=0.78, signature="ride",
+    [start, (bouncer_field, {"title": "Beach balls", "color": "#ffd23f", "n": 8}), (jet_pier, {"length": 1500}),
+     (log_hurdles, {"title": "Driftwood", "every": 1.7, "length": 1500}), (geyser_climb, {"title": "Geyser rocks", "steps": 4}), finish],
+    bot_pace=0.78, signature="water",
 )
 
 NEON_NEXUS = make(
     "neon_nexus", "Neon Nexus",
-    "A glowing pinball machine: bumpers send you flying, the floor flickers on and off, bumper islands "
-    "spin you round, a dark glass path only lights up under your feet, and a laser grid guards the exit.",
+    "A glowing pinball machine: bumpers send you flying, the floor flickers on and off, a laser grid "
+    "pulses across the hall and a dark glass path only lights up under your feet.",
     theme(["#140b4a", "#ff6fd8"], "#2a0f5e", "#6a55e0", "#5843c4", "#2a1b6e", "#40d9ff", env="neon"),
-    [start, (pinball_lane, {"rows": 9}), (blink_bridge, {"title": "Flicker floor", "color": "#ff4fd8", "rows": 9}),
-     (bumper_islands, {"n": 5}), (glass_path, {"title": "Dark glass", "steps": 12}),
-     (laser_gates, {"rows": 8, "period": 2.4, "speedup": 0.12, "title": "Laser grid"}), finish],
+    [start, (pinball_lane, {"rows": 10}), (blink_bridge, {"title": "Flicker floor", "color": "#ff4fd8", "rows": 10}),
+     (laser_gates, {"rows": 9, "period": 2.4, "speedup": 0.1, "title": "Laser grid"}),
+     (glass_path, {"title": "Dark glass", "steps": 14}), finish],
     bot_pace=0.8, signature="physics",
 )
 
 FROSTY_SLOPES = make(
     "frosty_slopes", "Frosty Slopes",
-    "Everything slides: skid round icy zig-zags, cross a snowy ridge, dodge snowballs on the ice, keep "
-    "your footing on frozen rocking platforms and slip between the sliding walls.",
+    "Everything slides: skid round icy zig-zags, keep your footing on frozen rockers, jump the snow logs "
+    "rolling down the ice and find a way through the slush.",
     theme(["#7cc8ff", "#f4fbff"], "#7fd6ff", "#f2fbff", "#dff2ff", "#7aa9cc", "#5b8cff", env="snow", snow=True),
-    [start, (zigzag, {"n": 6, "ice": True, "title": "Icy zig-zags"}), (snow_bridge, {"length": 1300}),
-     (ice_rollers, {"length": 1300}), (tilt_platforms, {"n": 4, "ice": True, "title": "Frozen rockers"}),
-     (sliders, {"n": 6, "ice": True, "title": "Ice walls"}), finish],
-    bot_pace=0.8, signature="balance",
+    [start, (zigzag, {"n": 6, "ice": True, "title": "Icy zig-zags"}), (tilt_platforms, {"n": 4, "ice": True, "title": "Frozen rockers"}),
+     (log_hurdles, {"ice": True, "length": 1500, "title": "Snow logs"}), (mud_lanes, {"bands": 7, "title": "Slush lanes"}), finish],
+    bot_pace=0.8, signature="ice",
 )
 
 GUSTY_GORGE = make(
     "gusty_gorge", "Gusty Gorge",
     "The wind is the obstacle: gusts blow across a narrow path, a crumbling bridge shakes in the wind, "
-    "windy islands push you off line, gates shift, and the final gauntlet changes direction every few seconds.",
+    "giant windmills turn across the path and rock pillars lead out of the gorge.",
     theme(["#3d9bff", "#e6f4ff"], "#9fd8ff", "#ffffff", "#e8f1ff", "#7fa6d9", "#ff8c42", env="sky"),
-    [start, (wind_path, {"length": 1300}), (crumble_bridge, {"wind": True, "rows": 12}), (wind_islands, {"n": 5}),
-     (shifting_gates, {"n": 5}), (gust_gauntlet, {"length": 1300}), finish],
+    [start, (wind_path, {"length": 1500}), (crumble_bridge, {"wind": True, "rows": 14}),
+     (turnstile_hall, {"n": 4, "speed": 1.1, "title": "Windmills"}), (tower_hops, {"title": "Rock pillars"}), finish],
     bot_pace=0.78, signature="wind",
 )
 
 SKY_SPIRES = make(
     "sky_spires", "Sky Spires",
-    "Light as a feather high above the clouds: float across low-gravity leaps, balance on beams, ride the "
-    "cloud lifts, bounce from cloud to cloud and finish on blinking platforms.",
+    "Light as a feather above the clouds: float across low-gravity leaps, ride the cloud lifts, hop the "
+    "blinking platforms and cross a bridge high over nothing.",
     theme(["#2f8fff", "#cfe9ff"], "#7cc8ff", "#fff3c4", "#ffe48a", "#d9a441", "#b47cff", env="sky"),
-    [start, lowgrav_leaps, (beam_walk, {"length": 820}), (lift_chain, {"n": 3, "title": "Cloud lifts"}),
-     (bounce_chain, {"title": "Cloud bounce"}), (blink_hops, {"color": "#ffd23f", "n": 5}), finish],
+    [start, (lowgrav_leaps, {"n": 4}), (lift_chain, {"n": 3, "title": "Cloud lifts"}),
+     (blink_hops, {"color": "#ffd23f", "n": 6}), (sky_bridge, {"length": 1100, "title": "Cloud bridge"}), finish],
     bot_pace=0.8, signature="aerial",
 )
 
 DRIFT_LIFTS = make(
     "drift_lifts", "Drift Lifts",
-    "Nothing stands still at sunset: ride drifting lifts, rock on tilting platforms, hop the spinning "
-    "discs, find the hidden path through the trust tiles and cross the turning bumper carousel.",
+    "Nothing stands still at sunset: ride the drifting lifts, find the hidden path through the trust "
+    "tiles, take the elevators up the cliff and press the buttons for the sliding bridges.",
     theme(["#ff9f6b", "#ffe9c2"], "#20c9c0", "#fff4cf", "#ffe9a8", "#d9a441", "#5b8cff", env="tropical"),
-    [start, (lift_chain, {"n": 4}), (tilt_platforms, {"n": 4}), (disc_hops, {"n": 4, "title": "Sunset turntables"}),
-     (trust_tiles, {"rows": 10}), (bumper_carousel, {"length": 1200, "speed": 1.1}), finish],
+    [start, (lift_chain, {"n": 4}), (trust_tiles, {"rows": 10}), (elevator_shaft, {"steps": 3, "title": "Cliff elevators"}),
+     (switch_bridges, {"n": 4, "title": "Sunset bridges"}), finish],
     bot_pace=0.75, signature="ride",
 )
 
 TIDAL_RUN = make(
     "tidal_run", "Tidal Run",
     "The tide is coming in! A few seconds after the start the sea rises up the course behind you; anyone "
-    "it catches is out. Surf the belt, hop the islands, wade the wet sand, climb the sea wall and pick your way out.",
+    "it catches is out. Surf the belts, hop the islands, wade the wet sand and climb the sea wall.",
     theme(["#3fb6ff", "#e8fbff"], "#0fa3c9", "#fff4d6", "#ffe6a8", "#e0b066", "#ff5757", env="water"),
-    [start, (belt_sprint, {"title": "Surf belt", "length": 1400}), (islands, {"n": 5}), (mud_lanes, {"title": "Wet sand", "bands": 7}),
-     (stair_climb, {"title": "Sea wall", "top": 600}), (split_path, {"length": 1400}), finish],
+    [start, (belt_islands, {"n": 6, "title": "Surf belts"}), (islands, {"n": 6}), (mud_lanes, {"title": "Wet sand", "bands": 8}),
+     (stair_climb, {"title": "Sea wall", "steps": 8, "top": 700}), finish],
     bot_pace=0.82, signature="route",
     # The water line starts at the back of the start area after `delay` seconds and
     # moves up the course at `speed` px/s.
@@ -1361,36 +1441,35 @@ TIDAL_RUN = make(
 
 CROWN_SUMMIT = make(
     "crown_summit", "Crown Summit",
-    "The final climb, one skill after another: balance on the summit beams, time the laser gates, float "
-    "across low gravity, beat the hammer walk and climb the last ledges. The crown floats over the finish: "
+    "The final climb, one skill after another: balance on the summit beams under the hammers, dodge the "
+    "royal stompers, float across low gravity and climb the last ledges. The crown floats over the finish: "
     "the first one to grab it wins the show!",
     theme(["#5a7dff", "#ffe9f6"], "#8fb6ff", "#fff7d6", "#ffeaa8", "#c99a4a", "#ff5fa2", env="sky"),
-    [start, (beam_walk, {"title": "Summit beams"}), (laser_gates, {"rows": 4, "title": "Star lasers"}),
-     (lowgrav_leaps, {"n": 3, "title": "Starlight leaps"}), (hammer_walk, {"n": 5, "title": "Royal hammers"}),
-     (ledge_climb, {"title": "The last climb"}), finish],
+    [start, (beam_walk, {"title": "Summit beams", "length": 1100}), (stomper_alley, {"rows": 5, "title": "Royal stompers"}),
+     (lowgrav_leaps, {"n": 4, "title": "Starlight leaps"}), (ledge_climb, {"title": "The last climb"}), finish],
     bot_pace=0.85, crown_finish=True, signature="timing",
     goal="Grab the crown at the top before anyone else!",
 )
 
 STAIRWAY_SCRAMBLE = make(
     "stairway_scramble", "Stairway Scramble",
-    "A snowy mountain to climb: icy stairs up to a narrow ridge, sliding walls, ledges to jump and pull "
-    "yourself onto, a crumbling snow bridge and terraces that drop away under your feet.",
+    "A snowy mountain to climb: icy stairs up to a narrow ridge, a path of hidden black ice, ledges to "
+    "jump and pull yourself onto, and a blizzard on the summit path.",
     theme(["#7fb8ff", "#f4fbff"], "#9ad4ff", "#ffffff", "#e6f3ff", "#7d9bb8", "#ff5757", env="snow"),
-    [start, (stair_climb, {"title": "Icy stairs", "steps": 10, "top": 700}), (sliders, {"n": 8, "ice": True, "title": "Ice walls"}),
-     (ledge_climb, {"heights": (40, 80, 120, 160, 200), "depth": 200, "drops": (150, 100, 50)}),
-     (crumble_bridge, {"title": "Snow crust", "rows": 14}), (drop_zone, {"top": 250}), finish],
+    [start, (stair_climb, {"title": "Icy stairs", "steps": 10, "top": 700}), (glass_path, {"title": "Black ice", "steps": 12}),
+     (ledge_climb, {"heights": (40, 80, 120, 160, 200), "depth": 220, "drops": (150, 100, 50)}),
+     (wind_path, {"length": 1400, "title": "Blizzard path"}), finish],
     bot_pace=0.82, signature="climb",
 )
 
 TOWER_TREK = make(
     "tower_trek", "Tower Trek",
-    "Across the rooftops of a neon city: hop between towers of every height, press the buttons for the "
-    "rooftop bridges, cross a skybridge, ride steam vents up the tower and drop down the terraces to the street.",
+    "Across the rooftops of a neon city: hop between towers of every height, ride the steam vents up the "
+    "tower, drop down the terraces and sneak past the security lasers.",
     theme(["#1b1452", "#ff6fd8"], "#3a1c71", "#e8e4ff", "#d4ccff", "#6c5ce7", "#40d9ff", env="future"),
-    [start, (tower_hops, {"heights": (30, 60, 90, 60, 90, 120, 90, 60, 30)}), (switch_bridges, {"title": "Rooftop bridges", "n": 4}),
-     (sky_bridge, {"title": "Skybridge", "width": 150, "length": 1100}), (geyser_climb, {"title": "Steam vents", "steps": 4}),
-     (drop_zone, {"title": "Rooftop drop", "top": 250}), finish],
+    [start, (tower_hops, {"heights": (30, 60, 90, 60, 90, 120, 90, 60, 30)}),
+     (geyser_climb, {"title": "Steam vents", "steps": 4}), (drop_zone, {"title": "Rooftop drop", "top": 250}),
+     (laser_gates, {"rows": 9, "title": "Security lasers"}), finish],
     bot_pace=0.82, signature="climb",
 )
 
@@ -1398,3 +1477,66 @@ RACES = (SPIN_SPRINT, CONVEYOR_CANYON, BOUNCE_BAY, FROSTY_SLOPES, HAMMER_HALL, D
          GUSTY_GORGE, TURNTABLE_TRAIL, PISTON_PASS, NEON_NEXUS, SKY_SPIRES, LAGOON_LEAP, TIDAL_RUN,
          STAIRWAY_SCRAMBLE, TOWER_TREK)
 FINAL_RACES = (CROWN_SUMMIT,)
+
+
+# ----------------------------------------------------------------- obstacle families
+# What a player sees and plays with in each subsection, read from the objects
+# actually placed in it (so a "ball" section is a ball section whatever the
+# module is called). tests/test_levels.py: no family in more than two races,
+# and no subsection without one.
+
+STRUCTURE = {   # sections whose challenge is the shape of the floor itself
+    "stair_climb": "stairs", "ledge_climb": "ledges", "tower_hops": "towers", "sky_bridge": "high bridge",
+    "drop_zone": "terraces", "islands": "jump gaps", "stones": "jump gaps", "zigzag": "jump gaps",
+    "beam_walk": "beams", "split_path": "split path",
+}
+
+
+def _families_of(level, y0, y1):
+    fam = set()
+
+    def hit_rect(o):
+        return o["y"] < y1 and o["y"] + o["h"] > y0
+
+    def hit_point(o):
+        if "y0" in o:
+            return o["y0"] < y1 and o["y1"] > y0
+        return y0 <= o.get("y", -1) <= y1
+
+    for f in level.get("floors", []):
+        if f.get("glass") and hit_rect(f):
+            fam.add("glass")
+    for z in level.get("zones", []):
+        if not hit_rect(z):
+            continue
+        t = z["type"]
+        fam.add({"wind": "water jets" if z.get("jet") else "wind", "gust": "wind", "boost": "mud & speed",
+                 "mud": "mud & speed"}.get(t, t))
+    for kind, name in (("pads", "bounce pads"), ("popups", "pop-up blocks"), ("movers", "lifts"), ("tilts", "tilting"),
+                       ("doors", "doors"), ("blinks", "vanishing"), ("bridges", "switch bridges"),
+                       ("elevators", "elevators")):
+        if any(hit_rect(o) for o in level.get(kind, [])):
+            fam.add(name)
+    for g in level.get("ghosts", []):
+        if hit_rect(g):
+            fam.add("crumbling" if g.get("kind") == "crumble" else "trust tiles")
+    for kind, name in (("hammers", "hammers"), ("bumpers", "bumpers"), ("pistons", "pushers"), ("sliders", "pushers"),
+                       ("discs", "turntables"), ("logs", "logs"), ("bouncers", "balls"), ("rollers", "balls"),
+                       ("cannons", "balls"), ("pendulums", "swinging hammers")):
+        if any(hit_point(o) for o in level.get(kind, [])):
+            fam.add(name)
+    for s in level.get("spinners", []):
+        if hit_point(s):
+            fam.add("turnstiles" if s.get("tall") else "spinners")
+    return fam
+
+
+def section_families(level) -> list[set]:
+    """The obstacle families in each section (Start and Finish included)."""
+    out = []
+    for span, kind in zip(level["section_spans"], level["section_kinds"]):
+        fam = _families_of(level, span["y0"], span["y1"])
+        if kind in STRUCTURE:
+            fam.add(STRUCTURE[kind])
+        out.append(fam)
+    return out

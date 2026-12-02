@@ -119,4 +119,4 @@ function runTraces(cfgText, seconds, every) {
         g = anticheat.MotionGuard(LEVELS[level_id])
         for t, x, y, z, f in rows:
             ok, why = g.check(t, x, y, z, bool(f & 1), bool(f & 2))
-            assert ok, (bid, t, why)
+            assert ok, (bid, t, why, round(x), round(y), z)

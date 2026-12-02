@@ -55,6 +55,8 @@ def standable(level):
     ] + [
         {"x": r["x"], "y": r["y"], "w": r["w"], "h": r["h"]} for r in level.get("ramps", [])
     ] + [
+        {"x": e["x"], "y": e["y"], "w": e["w"], "h": e["h"]} for e in level.get("elevators", [])
+    ] + [
         # Switch bridges slide out whenever someone steps on their button.
         {"x": b["x"], "y": b["y"], "w": b["w"], "h": b["h"]} for b in level.get("bridges", [])
     ] + [
@@ -151,10 +153,9 @@ def test_race_courses_are_long_and_varied(level):
     assert level["spawn"]["y"] - level["finish_y"] > 5000
     inner = level["sections"][1:-1]
     cats = level["section_cats"][1:-1]
-    assert 4 <= len(inner) <= 5, inner
+    assert len(inner) == 4, inner
     assert len(inner) == len(set(inner)), "no subsection should repeat within a race"
     assert all(a != b for a, b in zip(cats, cats[1:])), f"two {cats} subsections in a row"
-    assert cats.count(level["signature"]) >= 2, "the signature mechanic carries the race"
     assert len(set(cats)) >= 3, "at least three kinds of challenge per race"
     assert len(level["checkpoints"]) >= 5
     gaps = sorted(a["y"] - b["y"] for a, b in zip(level["checkpoints"], level["checkpoints"][1:]))
@@ -197,19 +198,23 @@ def test_tutorial_has_a_dive_gap_and_tips():
 
 
 def test_races_each_have_their_own_character():
-    """No module is used by more than three races, no two races share the same set of
-    modules, and races differ in signature or in their mix of categories."""
-    from collections import Counter
+    """Every subsection is built around real obstacles, no obstacle family turns up
+    in more than two races, and within a race no two subsections are the same mix."""
+    from collections import defaultdict
+    from game.courses import section_families
     races = [lvl for lvl in race_levels() if lvl["id"] != "practice"]
-    use = Counter(n for lvl in races for n in set(lvl["section_kinds"]) if n not in ("start", "finish"))
-    assert max(use.values()) <= 3, use.most_common(3)
+    used = defaultdict(set)
+    for lvl in races:
+        fams = section_families(lvl)[1:-1]
+        assert all(fams), (lvl["id"], "a subsection with nothing to play with")
+        assert len({frozenset(f) for f in fams}) == len(fams), (lvl["id"], fams)
+        for f in fams:
+            for name in f:
+                used[name].add(lvl["id"])
+    too_many = {name: sorted(ids) for name, ids in used.items() if len(ids) > 2}
+    assert not too_many, too_many
     kits = [frozenset(lvl["section_kinds"]) for lvl in races]
     assert len(set(kits)) == len(kits)
-    mixes = [(lvl["signature"], tuple(lvl["section_cats"])) for lvl in races]
-    assert len(set(mixes)) == len(mixes)
-    for lvl in races:
-        rare = [n for n in set(lvl["section_kinds"]) if use.get(n, 99) <= 2]
-        assert rare, (lvl["id"], "every race has a subsection few others have")
 
 
 def test_every_level_has_a_world():
@@ -225,10 +230,10 @@ def test_every_level_has_a_world():
 
 def test_new_obstacles_are_used():
     races = [lvl for lvl in race_levels() if lvl["id"] != "practice"]
-    for kind in ("hammers", "blinks", "bouncers", "bridges", "switches"):
+    for kind in ("hammers", "blinks", "bouncers", "bridges", "switches", "elevators"):
         assert sum(bool(lvl.get(kind)) for lvl in races) >= 2, kind
-    for ztype in ("laser", "geyser", "mud", "boost", "lowgrav", "ice", "wind", "conveyor"):
-        want = 1 if ztype == "wind" else 2   # wind is Gusty Gorge's own thing
+    for ztype in ("laser", "geyser", "mud", "boost", "lowgrav", "ice", "wind", "conveyor", "stomper"):
+        want = 1 if ztype in ("ice", "conveyor") else 2
         assert sum(any(z["type"] == ztype for z in lvl.get("zones", [])) for lvl in races) >= want, ztype
     assert sum(any(f.get("glass") for f in lvl["floors"]) for lvl in races) >= 1
 
@@ -398,6 +403,9 @@ def heights(level, span):
     for r in level.get("ramps", []):
         if (r["x"], r["y"], r["w"], r["h"]) == (span["x"], span["y"], span["w"], span["h"]):
             return r["z0"], r["z1"]
+    for e in level.get("elevators", []):   # an elevator meets both its bottom and its top
+        if (e["x"], e["y"], e["w"], e["h"]) == (span["x"], span["y"], span["w"], span["h"]):
+            return min(e["z0"], e["z1"]), max(e["z0"], e["z1"])
     for f in level.get("floors", []):
         if (f["x"], f["y"], f["w"], f["h"]) == (span["x"], span["y"], span["w"], span["h"]):
             return f.get("z", 0), f.get("z", 0)

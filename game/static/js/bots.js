@@ -127,7 +127,7 @@ function moveIntent(b, w, dt) {
     }
   }
   // A laser that's on (or about to be), or a bridge that isn't out yet: wait for it.
-  if (b.z <= 0 && !b.diving && waitAhead(b, w)) { it.mx = it.my = 0; return it; }
+  if (b.z <= 0 && !b.diving && waitAhead(b, w)) { it.mx = it.my = 0; br.stuckT = Math.min(br.stuckT, 1); return it; }
   if (b.z <= 0 && !b.diving) {
     const bar = spinnerThreat(b, w, br);
     if (bar && L.bot_hesitation && !br.engaged) {
@@ -146,17 +146,64 @@ function moveIntent(b, w, dt) {
   return it;
 }
 
+function liftHeight(e, t) {   // same as elevatorHeight in world.js
+  const f = ((((t + (e.phase || 0)) / e.period) % 1) + 1) % 1;
+  const ease = (x) => 0.5 - 0.5 * Math.cos(Math.PI * x);
+  const u = f < 0.3 ? 0 : f < 0.5 ? ease((f - 0.3) / 0.2) : f < 0.8 ? 1 : 1 - ease((f - 0.8) / 0.2);
+  return e.z0 + (e.z1 - e.z0) * u;
+}
+
+function inRect(o, x, y) { return x >= o.x && x <= o.x + o.w && y >= o.y && y <= o.y + o.h; }
+
+/** Elevators: board only while it's down at your level; ride it until the ledge ahead is level. */
+function liftWait(b, w, ux, uy) {
+  const lifts = w.level.elevators;
+  if (!lifts || !lifts.length) return false;
+  const feet = b.gz + b.z;
+  const on = lifts.find((e) => inRect(e, b.x, b.y));
+  for (const d of [24, 44]) {
+    const x = b.x + ux * d, y = b.y + uy * d;
+    const e = lifts.find((q) => inRect(q, x, y));
+    if (on && e !== on) {
+      const top = w.surfaceTop(x, y);
+      return top !== null && Math.abs(top - feet) > 12;   // not up (or down) to that ledge yet
+    }
+    if (!on && e) {
+      const now = liftHeight(e, w.time), soon = liftHeight(e, w.time + 0.3);
+      return Math.abs(now - feet) > 8 || Math.abs(soon - feet) > 13;
+    }
+  }
+  return false;
+}
+
 function waitAhead(b, w) {
-  if (!w.bridges.length && !w.zones.some((z) => z.type === "laser")) return false;
   const sp = Math.hypot(b.vx, b.vy);
   const ux = sp > 20 ? b.vx / sp : b.fx, uy = sp > 20 ? b.vy / sp : b.fy;
+  if (liftWait(b, w, ux, uy)) return true;
+  const tall = w.spinners.some((s) => s.tall);
+  if (!w.bridges.length && !tall && !w.zones.some((z) => z.type === "laser" || z.type === "stomper")) return false;
   for (const d of [24, 44, 64]) {
     const x = b.x + ux * d, y = b.y + uy * d;
     for (const z of w.zones) {
-      if (z.type === "laser" && (z.active || z.soon) && x >= z.x && x <= z.x + z.w && y >= z.y - 6 && y <= z.y + z.h + 6) return true;
+      if ((z.type === "laser" || z.type === "stomper") && (z.active || z.soon) && x >= z.x && x <= z.x + z.w && y >= z.y - 6 && y <= z.y + z.h + 6) return true;
     }
     for (const br of w.bridges) {
       if (x >= br.x && x <= br.x + br.w && y >= br.y && y <= br.y + br.h) return !br.on || br.warn > 0.5;
+    }
+    // Turnstiles: don't step into the circle while an arm is about to sweep that spot.
+    if (tall && d === 44) {
+      for (const s of w.spinners) {
+        if (!s.tall) continue;
+        const dx = x - s.x, dy = y - s.y, r = Math.hypot(dx, dy);
+        if (r > s.arm + w.R || r < (s.hub || 0)) continue;
+        if (Math.hypot(b.x - s.x, b.y - s.y) <= s.arm + w.R) continue;   // already inside: keep going
+        const ang = Math.atan2(dy, dx), aw = Math.abs(s.omega) || 1;
+        for (let k = 0; k < s.arms; k++) {
+          let diff = ((ang - (s.angle + (k * Math.PI * 2) / s.arms)) * Math.sign(s.omega || 1)) % (Math.PI * 2);
+          if (diff < 0) diff += Math.PI * 2;
+          if (diff / aw < 0.55) return true;
+        }
+      }
     }
   }
   return false;

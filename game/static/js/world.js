@@ -22,10 +22,23 @@ function buildSurfaces(level) {
     // z0 at the start-side edge (bottom, large y), z1 at the far edge.
     out.push({ x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.h, z0: r.z0, z1: r.z1, ramp: true });
   }
+  for (const e of level.elevators || []) {
+    // Rises from z0 to z1 and back every `period` seconds.
+    out.push({ x0: e.x, y0: e.y, x1: e.x + e.w, y1: e.y + e.h, z0: e.z0, z1: e.z1, period: e.period, phase: e.phase || 0, elevator: true });
+  }
   return out;
 }
 
-function surfaceHeight(s, x, y) {
+/** An elevator's height at round time t: waits at the bottom, rises, waits at the top, comes down. */
+export function elevatorHeight(e, t) {
+  const f = ((((t + (e.phase || 0)) / e.period) % 1) + 1) % 1;
+  const ease = (x) => 0.5 - 0.5 * Math.cos(Math.PI * x);
+  const u = f < 0.3 ? 0 : f < 0.5 ? ease((f - 0.3) / 0.2) : f < 0.8 ? 1 : 1 - ease((f - 0.8) / 0.2);
+  return e.z0 + (e.z1 - e.z0) * u;
+}
+
+function surfaceHeight(s, x, y, t = 0) {
+  if (s.elevator) return elevatorHeight(s, t);
   if (!s.ramp) return s.z;
   const u = (s.y1 - y) / (s.y1 - s.y0);   // 0 at the start side, 1 at the far side
   return s.z0 + (s.z1 - s.z0) * Math.min(1, Math.max(0, u));
@@ -628,7 +641,7 @@ export class World {
     for (const z of this.zones) {
       // Timed things: on for `duty` of every `period` seconds (from the round clock, so
       // every browser agrees without sending anything).
-      if (z.type === "wind" || z.type === "laser" || z.type === "geyser") {
+      if (z.type === "wind" || z.type === "laser" || z.type === "geyser" || z.type === "stomper") {
         const u = ((this.time + (z.phase || 0)) % z.period + z.period) % z.period;
         z.active = this.status === "running" && u < z.period * z.duty;
         z.soon = !z.active && u > z.period - 0.6;   // about to switch on: a warning flicker
@@ -670,6 +683,19 @@ export class World {
           b.diving = false;
           b.squash = 0.6;
           this.events.push({ type: "geyser", id: b.id, x: b.x, y: b.y });
+        }
+      } else if (z.type === "stomper") {
+        // Slammed flat: stuck for a moment.
+        if (z.active && b.z < 60 && (b.zapT || 0) <= this.time) {
+          b.zapT = this.time + 1.0;
+          b.vx = b.vy = 0;
+          b.vz = 0;
+          b.z = 0;
+          b.stun = Math.max(b.stun, 0.9);
+          b.squash = 1;
+          b.hitT = 0.3;
+          b.diving = false;
+          this.events.push({ type: "stomp", id: b.id, x: b.x, y: b.y });
         }
       } else if (z.type === "laser") {
         if (z.active && b.z < 45 && (b.zapT || 0) <= this.time) {
@@ -992,7 +1018,7 @@ export class World {
       const vn = b.vx * nx + b.vy * ny;
       if (vn < 0) { b.vx -= vn * nx; b.vy -= vn * ny; }
     }
-    if (b.z >= P.bar_height) return;
+    if (b.z >= (s.tall ? 400 : P.bar_height)) return;   // turnstiles are too tall to jump
     const minD = R + s.thick / 2;
     const sg = Math.sign(s.omega) || 1;
     for (let k = 0; k < s.arms; k++) {
@@ -1089,7 +1115,7 @@ export class World {
     let top = null;
     for (const s of this.surfaces) {
       if (x < s.x0 || x > s.x1 || y < s.y0 || y > s.y1) continue;
-      const h = surfaceHeight(s, x, y);
+      const h = surfaceHeight(s, x, y, this.time);
       if (top === null || h > top) top = h;
     }
     return top;
