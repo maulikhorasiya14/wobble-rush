@@ -19,7 +19,7 @@ in-game **Tutorial**. It takes about a minute.
    We strongly recommend taking it.
 
 Everything runs on your own computer. No internet connection or account is needed.
-To play with friends, press **Multiplayer** instead (see section 3b).
+To play with friends, press **Friends** instead (see section 3b).
 
 ---
 
@@ -101,7 +101,7 @@ can appear in:
 | Slot | Rounds |
 |------|--------|
 | **Round 1** (opener) | Spin Sprint, Conveyor Canyon, Bounce Bay, Hammer Hall, Piston Pass, Lagoon Leap, Tidal Run |
-| **Middle rounds** | Any opener race, plus Turntable Trail, Frosty Slopes, Drift Lifts, Gusty Gorge, Neon Nexus and Sky Spires; the survival rounds Tile Panic, Meteor Meadow, Blizzard Bluff, Pattern Panic and Bounce Blitz; and the party rounds Ribbon Rumble, Star Scramble, Goal Rush, Color Claim and Color Recall. A show has at most one survival round and one party round (two of each in a 5-round show). Team rounds only come up while at least 6 players are left. |
+| **Middle rounds** | Any opener race, plus Turntable Trail, Frosty Slopes, Drift Lifts, Gusty Gorge, Neon Nexus, Sky Spires, Stairway Scramble and Tower Trek; the survival rounds Tile Panic, Meteor Meadow, Blizzard Bluff, Pattern Panic and Bounce Blitz; and the party rounds Ribbon Rumble, Star Scramble, Goal Rush, Color Claim and Color Recall. A show has at most one survival round and one party round (two of each in a 5-round show). Team rounds only come up while at least 6 players are left. |
 | **Final** | Spin Arena, Cannon Clash, Pinball Pit, Crackle Pond or Crown Summit, picked at random |
 
 No round repeats within a show.
@@ -159,9 +159,9 @@ Anyone can mute a player's chat and emotes from the player list.
 Up to **20 people** can play the same show.
 
 1. One person runs the game (`python run.py`); everyone opens the game in their browser.
-2. Press **Multiplayer**, type your name and press **Create room**. You get a
+2. Press **Friends**, type your name and press **Create room**. You get a
    **4-letter room code** and become the host.
-3. Friends press **Multiplayer**, type the code and press **Join**.
+3. Friends press **Friends**, type the code and press **Join**.
 4. The host picks the number of rounds (1–5) and whether to fill empty spots with
    **bots** ("Fill to 12" — the default — "Fill to 20" or "Off"), then presses **Start show**.
 
@@ -181,9 +181,9 @@ Good to know:
 - Finished the race or knocked out? You can **keep watching**. Press `←` / `→` to
   switch who the camera follows.
 - Your own character always responds instantly; other players are shown a split
-  second behind so they move smoothly. The host's browser runs the bots and
-  obstacles in the background, so the host can even switch tabs. If the host
-  leaves, the next player becomes host and the current round restarts.
+  second behind so they move smoothly. The server runs the bots and obstacles, so
+  no one's computer slows down the rest. If the host leaves, the next player
+  becomes host and the round carries on.
 - People who join while a show is running watch it and play in the next one.
 - Everyone's score, crowns and personal bests are saved to their **own** profile.
 
@@ -193,100 +193,65 @@ Good to know:
 
 ### Races: how they work
 
-Run from the start to the **FINISH** arch, far off in the distance: every race is a
-long course (around 9,000–10,500 px, two to three minutes for the field) made of
-**10–14 sections** in a row, so you can't see the finish from the start. As you reach
-each part, a label under the counter tells you where you are, e.g.
-"Section 7 of 14 · Zig-zag platforms". The bar on the right edge shows everyone's
-progress (your dot has a white ring and the label YOU); the small notches on its left
-mark where each section begins.
+Run from the start to the **FINISH** arch, far off in the distance. Every race has **four
+long sections**, each built around different obstacles, between a start area and a final
+run-in. A label under the counter tells you where you are, e.g.
+"Section 2 of 6 · Hammer carousel". The bar on the right edge shows everyone's progress.
 
-**Checkpoints** are the blue dashed lines with flags, one at (almost) every section.
-If you fall off, you drop back in at the last checkpoint you crossed, so a fall only
-costs you that section. Once you qualify, the game fast-forwards until the other spots
-are filled.
+**Checkpoints** are the blue dashed lines with flags. If you fall off, you drop back in at
+the last checkpoint you crossed. Once you qualify, the game fast-forwards until the other
+spots are filled.
 
-Before each race, the intro card shows the whole course as a strip of sections. Every
-race has its own signature sections and no section repeats within a race. Browse them
-all on the main menu under **Rounds**.
-
-Sections you'll meet:
-
-| Section | What to do |
-|---|---|
-| Spinner field | Jump a spinning bar just before it reaches you, or slip between them. |
-| Island hops | Running jumps across gaps; some islands are narrow. |
-| Sliding walls | Walls sweep side to side; too tall to jump, so wait for an opening. |
-| Bumper maze | Pink bumpers bounce you away hard; weave between them. |
-| Spinner bridge | A narrow bridge with two fast spinners. Stay central and time your jumps. |
-| Zig-zag platforms | Platforms step left and right; jump where they overlap. |
-| Stepping stones | Rows of small stones; hop straight up the line where they overlap. |
-| Split path | Choose: a narrow shortcut plank swept by hammers on the left (quick if you time it), or a safer road with sliding blocks and bumpers on the right. |
-| Bounce pads / Bounce chain | Gaps too wide to jump: step on a glowing pad and fly across, sometimes pad after pad. |
-| Conveyor lanes / Cross belts / Express bridge | Belts carry you forward, back or sideways. |
-| Belt bridges | Three narrow belt bridges: fast but blocked, backward (a trap), or slow and safe. |
-| Snowball slope | Slippery ice with snowballs rolling down at you. |
-| Hammer walk / Giant hammers | Swinging hammers over a walkway or a wide hall. |
-| Drifting lifts | Moving platforms over the sea: wait until the next one lines up, then jump. |
-| Wind path / Windy islands | Gusts switch on and off; lean into them or wait. |
-| Turntables | Spinning discs carry you round; aim ahead of where you want to go. |
-| Piston corridor / Pop-up blocks / Piston plaza | Pistons punch from the walls and blocks rise from the floor; read the rhythm. |
-| Mystery doors | Rows of "?" doors: fakes burst open when you run into them, real ones stop you. A door someone has bumped shows a red X. The layout changes every round. |
-| Trust tiles | Only one hidden path of tiles holds you; fakes crack and drop. Safe tiles glow green once someone has stood on them, so watch where others go! |
-| Crumble bridge | Every tile drops a moment after you step on it (and grows back later): keep moving. |
-| Tilting platforms | They rock toward wherever players stand and slide you downhill. Stay near the middle. |
-| Log hurdles | Logs roll down the course at you: jump each one as it arrives. |
-| Cannon alley | Cannons on both sides fire balls across a narrow path. |
-| Shifting gates | Walls with one gap that slides side to side: run through when it lines up. |
-| Spinner forest / Giant sweeper | A grid of small spinners, or one huge bar sweeping the whole width. |
-| Hammer hops / Belt islands / Twister discs | Island hops with a hammer, a sideways belt, or a spinner riding a turntable. |
-| Hammer carousel / Hammer bridge | Hammer heads swung round on long arms from a central post. Watch the head coming round and slip past behind it. |
-| Vanishing floor / Blink hops | Glassy platforms that flicker, then vanish for a moment and come back. When one starts flashing, step onto a steady one. |
-| Bumper carousel / Bumper islands | Rings of bumpers turning round a post: wait for a gap, then go. On the islands they can bounce you into the sea! |
-| Big bouncers | Giant balls bounce along the course. Their shadow on the floor grows as they come down: run underneath while they're high. |
-| Balance beams | Three narrow beams over the sea with rotating hammers between them. Pick a beam, stay in the middle of it, and time the hammers. |
+The intro card shows each course's sections, and you can browse every round on the main
+menu under **Rounds**.
 
 ### The races
 
-Every race is set in its own world, with its own scenery and signature sections:
+| Race | World | Sections |
+|---|---|---|
+| **Spin Sprint** | Tropical | Spinner field · Turntables · Turnstile hall · Rocking platforms |
+| **Conveyor Canyon** | Future | Conveyor lanes · Press floor · Switch bridges · Gantry bridge |
+| **Bounce Bay** | Water | Bounce pads · Spray pier · Beach balls · Crumbling jetty |
+| **Frosty Slopes** | Snow | Icy zig-zags · Frozen rockers · Snow logs · Slush lanes |
+| **Hammer Hall** | Candy | Hammer carousel · Hammer beams · Swinging hammers · Castle elevators |
+| **Drift Lifts** | Tropical | Drifting lifts · Trust tiles · Cliff elevators · Sunset bridges |
+| **Gusty Gorge** | Sky | Wind path · Crumble bridge · Windmills · Rock pillars |
+| **Turntable Trail** | Candy | Candy turntables · Bumper carousel · Swinging lollipops · Mystery doors |
+| **Piston Pass** | Future | Stomper alley · Trust tiles · Piston plaza · Launch pads |
+| **Neon Nexus** | Neon | Pinball lane · Flicker floor · Laser grid · Dark glass |
+| **Sky Spires** | Sky | Low-gravity leaps · Cloud lifts · Blink hops · Cloud bridge |
+| **Lagoon Leap** | Water | Beach balls · Water-jet pier · Driftwood · Geyser rocks |
+| **Tidal Run** | Water | Surf belts · Island hops · Wet sand · Sea wall |
+| **Stairway Scramble** | Snow | Icy stairs · Black ice · Ledge climb · Blizzard path |
+| **Tower Trek** | Future | Tower hops · Steam vents · Rooftop drop · Security lasers |
+| **Crown Summit (final)** | Sky | Summit beams · Royal stompers · Starlight leaps · The last climb |
 
-| World | Looks like |
-|-------|------------|
-| Tropical | Palm-tree islands floating over a turquoise sea, green mountains |
-| Snow | Snowy peaks, floating ice islands with pine trees, falling snow |
-| Candy | Lollipops, donuts and gumdrops, pink and purple seas |
-| Sky | High above the clouds, with hot-air balloons and floating islands |
-| Water | Out at sea among sailing boats, buoys and sandy islands |
-| Future | A high-tech city skyline, glowing pylons and holo rings |
-| Neon | A night arena with glowing pillars, wireframe hills and a neon sunset |
+In **Tidal Run** the sea rises up the course behind you, and anyone it catches is out. In
+**Crown Summit** the first player to grab the crown over the finish wins the show.
 
-- **Spin Sprint** (tropical): spinners of every kind, rotating hammers, a spinner
-  bridge, rocking platforms, a giant sweeper and rolling logs.
-- **Conveyor Canyon** (future): conveyor belts. Pick the lane whose arrows point
-  toward the finish, cross a **vanishing glass floor**, then pick the right belt bridge.
-- **Bounce Bay** (water): gaps far too wide to jump. Run onto a glowing **bounce pad**
-  and it throws you across. You can't steer mid-flight, so line up first.
-- **Frosty Slopes** (snow): **ice** makes you slide, snowballs roll down at you and
-  **giant snowballs** bounce along the course.
-- **Hammer Hall** (candy): hammers everywhere, plus **balance beams** and a hammer
-  bridge. Wait for a hammer to pass, then run.
-- **Drift Lifts** (tropical sunset): **moving platforms** over the sea. Wait at the
-  edge until the next one slides in front of you, then jump.
-- **Gusty Gorge** (sky): **gusts of wind** switch on and off. Lean into the wind or
-  wait for it to stop.
-- **Turntable Trail** (candy): **spinning discs** carry you round, gumballs bounce
-  across and a **bumper carousel** turns between mystery doors.
-- **Piston Pass** (future): **pistons** punch out of the walls and blocks pop up out
-  of the floor. Watch the rhythm and slip through the gaps.
-- **Neon Nexus** (neon): bumper carousels, a flickering floor, blinking platforms,
-  rotating hammers and spinners under a neon sunset.
-- **Sky Spires** (sky): balance beams, blinking platforms, cloud lifts, bounce pads
-  and giant hammers high above the clouds.
-- **Lagoon Leap** (water): bouncing beach balls, sideways currents, a hammer
-  carousel, a buoy maze and driftwood rolling down the jetty.
-- **Tidal Run** (water): **the tide comes in!** A few seconds after the start the sea
-  rises up the course behind you, and anyone it catches is out. A fall near the back
-  can end your race, so keep up with the pack.
+### Getting past the trickier sections
+
+| You'll see | What to do |
+|---|---|
+| Turnstiles and windmills | The paddles are too tall to jump: slip through the gap between two of them. |
+| Turntables | They carry you round; aim ahead of where you want to go. |
+| Rocking platforms | They tilt toward wherever players stand. Stay near the middle. |
+| Conveyor lanes and surf belts | Follow the arrows that point where you want to go. |
+| Red buttons | Step on one and a bridge slides out for a few seconds. |
+| Bounce and launch pads | Run onto a glowing pad to fly across a gap too wide to jump. |
+| Water jets | They blast across the pier in turn. Stop, brace, go. |
+| Elevators, geysers and steam vents | Ledges too high to jump: ride up, or wait for the next trip. |
+| Ledges | Jump and pull yourself up, one block at a time. |
+| Mystery doors | Fakes burst open, real ones stop you. A door someone has bumped shows a red X. |
+| Trust tiles | Only one hidden path holds you. Safe tiles glow green once someone has stood on them. |
+| Crumbling tiles | Every tile drops a moment after you step on it: keep moving. |
+| Dark glass and black ice | The path only appears near a player. Feel your way, or follow someone. |
+| Flickering and blinking platforms | When one starts flashing, step onto a steady one. |
+| Lasers | Watch the rhythm and run through while they're off. |
+| Stompers | One of the three lanes is always safe. Read the shadows. |
+| Low gravity | Jumps float three times as far: aim for islands you could never normally reach. |
+| Slush and wet sand | Follow the narrow speed strips, or wade through slowly. |
+| Logs and driftwood | Jump each one as it arrives. |
 
 ### More survival rounds
 
@@ -478,10 +443,10 @@ records but keeps your name, colour and tutorial status.
 | Browser didn't open                        | Open http://127.0.0.1:5000 yourself.                               |
 | Port 5000 already in use                   | Stop the other program, or start with `WOBBLE_PORT=5001 python run.py`. |
 | "No room with code ..."                    | Check the 4 letters. Rooms close when everyone has left. |
-| Multiplayer feels laggy                     | The host's computer runs the round: a host on a fast computer and a good connection works best. |
+| Multiplayer feels laggy                     | Check your connection, and set **Settings → Quality** to Low on a slower device. |
 | Keys don't respond                          | Click on the game once so the browser window has focus.            |
 | Game paused by itself                      | It pauses when the window loses focus. Press `Esc` to resume. (Multiplayer never pauses.) |
 | A screen seems stuck                        | The game recovers from errors by itself and returns to the menu if needed. If it still looks stuck, make sure you're running the latest version (`git pull`), restart `python run.py`, then reload the page. |
-| Want a clean start                          | Delete `data/save.json` (or use **Reset progress**).                |
+| Want a clean start                          | Use **Reset progress** under **Personal bests**.                |
 | Game runs slowly or looks blurry           | It lowers its resolution automatically to stay smooth. On older computers, click **Graphics** on the main menu to switch to the classic 2D view. |
 | Screen is blank / 3D won't start            | Your browser may have WebGL turned off. The game switches to 2D automatically; updating the browser or graphics drivers enables 3D. |
