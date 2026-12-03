@@ -24,6 +24,7 @@ round host that can't keep up is replaced from the next round on.
 from __future__ import annotations
 
 import json
+import logging
 import random
 import secrets
 import socket
@@ -34,9 +35,10 @@ from collections import deque
 
 from . import anticheat, progression, rules
 from .directory import LocalDirectory
+from .levels import BOT_NAMES, LEVELS, MAX_ROOM_PLAYERS, MP_BOT_OPTIONS, MP_ROUND_OPTIONS, PALETTE, PHYSICS, make_show
 from .ratelimit import RateLimiter
-from .levels import (BOT_NAMES, LEVELS, MAX_ROOM_PLAYERS, MP_BOT_OPTIONS, MP_ROUND_OPTIONS,
-                     PALETTE, PHYSICS, make_show)
+
+log = logging.getLogger(__name__)
 
 CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ"  # no I or O: easy to read out loud
 CODE_LEN = 4
@@ -348,8 +350,8 @@ class Lobby:
                 profile = self.db.load_profile(conn.player_id)
                 conn.look = progression.look(profile)
                 conn.emotes = {e for e in progression.owned(profile) if progression.BY_ID[e]["kind"] == "emote"}
-            except Exception:
-                pass
+            except Exception:  # still let them play, with the default look
+                log.exception("Could not load a player's cosmetics")
         if not conn.emotes:
             conn.emotes = {"wave", "cheer", "laugh"}
 
@@ -606,8 +608,8 @@ class Lobby:
         flags = int(row[ROW_FLAGS])
         if flags & FLAG_ELIMINATED:
             return True   # going out early gains nothing
-        ok, why = guard.check(time.monotonic(), row[ROW_X], row[ROW_Y], row[ROW_Z],
-                              bool(flags & FLAG_FALLING), any(e["type"] == "respawn" for e in events))
+        ok, _ = guard.check(time.monotonic(), row[ROW_X], row[ROW_Y], row[ROW_Z],
+                            bool(flags & FLAG_FALLING), any(e["type"] == "respawn" for e in events))
         if not ok and guard.strikes == UNFAIR_NOTICE:
             conn.send({"t": "notice", "message": "Your game is sending moves the server can't accept, so your "
                                                  "character is stuck. Reload the page if this keeps happening."})
@@ -839,6 +841,7 @@ class Lobby:
             out, _ = self.db.update_profile(pid, save)
             return out
         except Exception:  # a storage hiccup must never stop the show
+            log.exception("Could not save a round result")
             return [], None
 
     def _save(self, conn: Conn, rounds: list[dict], plan: list[dict], won: bool, trusted: bool = False) -> dict:
@@ -860,8 +863,8 @@ class Lobby:
         try:
             ((out["score"], out["records"]), out["xp"]), profile = self.db.update_profile(pid, save)
             out["profile"] = profile_view(profile)
-        except Exception:
-            pass
+        except Exception:  # a storage hiccup must never stop the show
+            log.exception("Could not save a show result")
         return out
 
     # ------------------------------------------------------------ leaving
@@ -992,8 +995,8 @@ def init_multiplayer(app) -> Lobby:
                 ws = sockets.get(conn)
                 try:
                     ws.close()
-                except Exception:
-                    pass
+                except Exception:  # already gone (or never opened): nothing left to close
+                    log.debug("Closing a dropped connection failed", exc_info=True)
 
     threading.Thread(target=reaper, daemon=True, name="wobble-reaper").start()
 

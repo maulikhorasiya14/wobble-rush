@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import logging
 import os
 import re
 import threading
@@ -26,6 +27,8 @@ try:  # optional dependency
     from py_mini_racer import MiniRacer
 except ImportError:  # pragma: no cover - depends on the install
     MiniRacer = None
+
+log = logging.getLogger(__name__)
 
 JS_DIR = os.path.join(os.path.dirname(__file__), "static", "js")
 MODULES = ["bots.js", "world.js", "netsync.js", "roundhost.js"]  # dependency order
@@ -110,7 +113,7 @@ class ServerSim:
 
     _keys = itertools.count(1)
 
-    def __init__(self, pool: "SimPool", on_snap, on_end, on_error=None):
+    def __init__(self, pool: SimPool, on_snap, on_end, on_error=None):
         self.pool = pool
         self.lane = pool.pick()
         self.on_snap = on_snap
@@ -119,6 +122,7 @@ class ServerSim:
         self.key = None
         self.ended = False
         self.error: str | None = None
+        self.callback_failed = False
 
     def start(self, cfg: dict) -> None:
         """cfg: {level, physics, roster, qualify, countdown, index, seed}."""
@@ -252,7 +256,9 @@ class Lane(threading.Thread):
                     with self.lock:
                         self.sims.pop(key, None)
             except Exception:  # a callback failing must not stop the other rooms
-                pass
+                if not sim.callback_failed:  # it may fail every tick: log it once per room
+                    sim.callback_failed = True
+                    log.exception("A room's simulation callback failed")
 
 
 class SimPool:
@@ -268,10 +274,10 @@ class SimPool:
     def pick(self) -> Lane:
         """The least busy lane, adding lanes until there are max_lanes."""
         with self.lock:
-            if len(self.lanes) < self.max_lanes and (not self.lanes or min(l.load() for l in self.lanes) > 0):
+            if len(self.lanes) < self.max_lanes and (not self.lanes or min(lane.load() for lane in self.lanes) > 0):
                 self.lanes.append(Lane(len(self.lanes)))
-            return min(self.lanes, key=lambda l: (l.load(), l.tick_ms))
+            return min(self.lanes, key=lambda lane: (lane.load(), lane.tick_ms))
 
     def stats(self) -> list[dict]:
-        return [{"rooms": l.load(), "tick_ms": round(l.tick_ms, 2), "max_tick_ms": round(l.max_tick_ms, 2)}
-                for l in self.lanes]
+        return [{"rooms": lane.load(), "tick_ms": round(lane.tick_ms, 2), "max_tick_ms": round(lane.max_tick_ms, 2)}
+                for lane in self.lanes]

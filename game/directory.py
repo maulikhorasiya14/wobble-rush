@@ -77,7 +77,7 @@ class RedisDirectory:
         self.clock = clock
 
     @classmethod
-    def from_url(cls, url: str) -> "RedisDirectory":
+    def from_url(cls, url: str) -> RedisDirectory:
         import redis
         return cls(redis.Redis.from_url(url, socket_timeout=2, socket_connect_timeout=2))
 

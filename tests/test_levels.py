@@ -3,8 +3,17 @@ import random
 
 import pytest
 
-from game.levels import (LEVELS, PHYSICS, PLAYER_COUNT, POOL, ROUND_OPTIONS, SHOW, dive_jump_distance,
-                         jump_distance, make_show)
+from game.levels import (
+    LEVELS,
+    PHYSICS,
+    PLAYER_COUNT,
+    POOL,
+    ROUND_OPTIONS,
+    SHOW,
+    dive_jump_distance,
+    jump_distance,
+    make_show,
+)
 
 
 def on_floor(level, x, y):
@@ -24,7 +33,7 @@ def test_show_levels_exist():
     assert counts == sorted(counts, reverse=True)
 
 
-@pytest.mark.parametrize("level", race_levels(), ids=lambda l: l["id"])
+@pytest.mark.parametrize("level", race_levels(), ids=lambda lvl: lvl["id"])
 def test_race_spawn_checkpoints_and_finish_on_floor(level):
     s = level["spawn"]
     for x in (s["x"], s["x"] + s["w"]):
@@ -114,13 +123,16 @@ def geyser_lift(level, upper):
     return best
 
 
-@pytest.mark.parametrize("level", race_levels(), ids=lambda l: l["id"])
+@pytest.mark.parametrize("level", race_levels(), ids=lambda lvl: lvl["id"])
 def test_race_course_can_be_completed(level):
     """There's a route from the start to the finish, and no platform is a dead end."""
     spans = standable(level)
     n = len(spans)
     edges = {i: [j for j in range(n) if i != j and can_reach(level, spans[i], spans[j])] for i in range(n)}
-    inside = lambda f, x, y: f["x"] <= x <= f["x"] + f["w"] and f["y"] <= y <= f["y"] + f["h"]
+
+    def inside(f, x, y):
+        return f["x"] <= x <= f["x"] + f["w"] and f["y"] <= y <= f["y"] + f["h"]
+
     s = level["spawn"]
     start = next(i for i, f in enumerate(spans) if inside(f, s["x"] + s["w"] / 2, s["y"] + s["h"] / 2))
     goal = next(i for i, f in enumerate(spans) if inside(f, level["bounds"]["w"] / 2, level["finish_y"] + 20))
@@ -144,7 +156,7 @@ def test_race_course_can_be_completed(level):
     assert len(back) == n, f"dead-end platforms: {[spans[i] for i in range(n) if i not in back]}"
 
 
-@pytest.mark.parametrize("level", race_levels(), ids=lambda l: l["id"])
+@pytest.mark.parametrize("level", race_levels(), ids=lambda lvl: lvl["id"])
 def test_race_courses_are_long_and_varied(level):
     """4-5 long subsections, each a different kind of challenge from the one before,
     leaning on the race's signature mechanic; long enough that the finish starts hidden."""
@@ -163,7 +175,7 @@ def test_race_courses_are_long_and_varied(level):
 
 
 def test_every_round_in_the_pool_exists():
-    for kind, ids in POOL.items():
+    for ids in POOL.values():
         for level_id in ids:
             assert level_id in LEVELS
     assert len(POOL["race"]) >= 9 and len(POOL["survival"]) >= 3 and len(POOL["final"]) >= 3
@@ -201,6 +213,7 @@ def test_races_each_have_their_own_character():
     """Every subsection is built around real obstacles, no obstacle family turns up
     in more than two races, and within a race no two subsections are the same mix."""
     from collections import defaultdict
+
     from game.courses import section_families
     races = [lvl for lvl in race_levels() if lvl["id"] != "practice"]
     used = defaultdict(set)
@@ -238,7 +251,7 @@ def test_new_obstacles_are_used():
     assert sum(any(f.get("glass") for f in lvl["floors"]) for lvl in races) >= 1
 
 
-@pytest.mark.parametrize("level", race_levels(), ids=lambda l: l["id"])
+@pytest.mark.parametrize("level", race_levels(), ids=lambda lvl: lvl["id"])
 def test_vanishing_platforms_always_leave_a_way_across(level):
     """In every row of disappearing platforms, at least one is there at any moment."""
     rows = {}
@@ -297,7 +310,7 @@ def tile_area(level):
     return {"x": t["x"], "y": t["y"], "w": t["cols"] * t["pitch"], "h": t["rows"] * t["pitch"]}
 
 
-@pytest.mark.parametrize("level", [l for l in LEVELS.values() if l["type"] == "team"], ids=lambda l: l["id"])
+@pytest.mark.parametrize("level", [lvl for lvl in LEVELS.values() if lvl["type"] == "team"], ids=lambda lvl: lvl["id"])
 def test_team_rounds_have_colours_and_spawns_on_the_floor(level):
     from game.levels import TEAM_COLORS
     spawns = level["team_spawns"]
@@ -412,8 +425,8 @@ def heights(level, span):
     return 0, 0
 
 
-@pytest.mark.parametrize("level", [l for l in race_levels() if l.get("ramps") or any(f.get("z") for f in l["floors"])],
-                         ids=lambda l: l["id"])
+@pytest.mark.parametrize("level", [lvl for lvl in race_levels() if lvl.get("ramps") or any(f.get("z") for f in lvl["floors"])],
+                         ids=lambda lvl: lvl["id"])
 def test_heights_are_climbable(level):
     """Every rise on the way to the finish is a step, a jump or a jump and a pull-up."""
     spans = standable(level)

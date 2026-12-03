@@ -1,5 +1,4 @@
 """Multiplayer rounds run on the server (game/simhost.py), end to end."""
-import json
 import random
 import time
 

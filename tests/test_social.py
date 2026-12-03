@@ -1,5 +1,4 @@
 """Room directory (one process or many via Redis), Quick Play, kicking, quick chat."""
-import json
 import random
 
 import pytest
@@ -28,7 +27,7 @@ def directories():
     except ImportError:
         pass
     try:
-        import redislite  # a real Redis server, when available
+        import redislite  # noqa: F401 - a real Redis server, when available
         out.append(("redis", lambda clock: _real_redis(clock)))
     except ImportError:
         pass

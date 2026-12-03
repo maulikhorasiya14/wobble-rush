@@ -635,7 +635,6 @@ function showIntro() {
   const lvl = app.data.levels[cfg.level];
   const total = app.show.plan.length;
   const final = app.show.round === total - 1;
-  const n = app.show.roster.length;
   app.mode = "intro";
   $("hud").classList.add("hidden");
   // Preview the level behind the card.

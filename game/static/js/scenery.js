@@ -122,7 +122,6 @@ export function buildScenery(scene, level, own, seaY) {
   const race = level.type === "race";
   const floaters = []; // animated decorations: {o, y, ph, spin, bob}
   const add = (o) => { if (o) scene.add(own(o)); return o; };
-  const lambert = (c, extra = {}) => new THREE.MeshLambertMaterial({ color: c, ...extra });
   const std = (c, extra = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.6, ...extra });
   const count = Math.round((race ? H / 16 : 16) * (kind === "sky" ? 0.8 : 1));
 

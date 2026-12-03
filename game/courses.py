@@ -2,7 +2,7 @@
 
 Each race is a chain of sections (a spinner field, a zig-zag of platforms,
 a hammer walkway...) laid end to end from the start line. Courses are long
-(roughly 9,500-11,000 px) so the finish is far beyond the fog at the start,
+(roughly 6,700-8,400 px) so the finish is far beyond the fog at the start,
 and every section starts with a checkpoint, so a fall only costs you that
 section.
 
@@ -1296,14 +1296,11 @@ def make(level_id, name, description, theme_, parts, **extra):
 
 # ----------------------------------------------------------------- the races
 
-# Each race is set in its own world (theme env) and has its own signature
-# sections; no section repeats within a race, and the shared basics (island
-# hops, stepping stones...) only turn up in a few races each.
-
-# Every race is 4 long subsections, each built around its own obstacle family
-# (see section_families: what's actually in it), and no family appears in more
-# than two races, so every race plays differently. Consecutive subsections are
-# different kinds of challenge (CATEGORY). tests/test_levels.py enforces it all.
+# Every race is set in its own world (theme env) and is 4 long subsections, each
+# built around its own obstacle family (see section_families: what's actually in
+# it). No family appears in more than two races, so every race plays differently.
+# Consecutive subsections are different kinds of challenge (CATEGORY).
+# tests/test_levels.py enforces it all.
 
 SPIN_SPRINT = make(
     "spin_sprint", "Spin Sprint",
