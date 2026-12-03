@@ -15,10 +15,11 @@ in-game **Tutorial**. It takes about a minute.
    ```
 2. Your browser opens **http://127.0.0.1:5000**. If it doesn't, open that address yourself.
 3. On the main menu, type your **name** and pick a **colour** for your character.
-4. Click **Play show**. The first time you do this, the game offers the **tutorial**.
+4. Click **PLAY**. The first time you do this, the game offers the **tutorial**.
    We strongly recommend taking it.
 
 Everything runs on your own computer. No internet connection or account is needed.
+To play with friends, press **Multiplayer** instead (see section 3b).
 
 ---
 
@@ -29,8 +30,50 @@ Everything runs on your own computer. No internet connection or account is neede
 | `W` `A` `S` `D` or arrow keys | Move (you can move diagonally)                         |
 | `Space`                      | Jump                                                     |
 | `Shift` or `E`               | Dive: a fast forward lunge. Works on the ground or in mid-air |
-| `Esc` or `P`                 | Pause (Resume / Quit to menu)                            |
+| `Esc` or `P`                 | Pause (Resume / Quit to menu). On a round card: quit the show |
 | `Space` or `Enter`           | Confirm on round intro and result screens               |
+
+**Camera (3D view)**
+
+The camera orbits freely around your character, all the way round (360°):
+
+| Input | What it does |
+|-------|--------------|
+| Move the mouse left / right | Swing the camera around your character |
+| Move the mouse up / down | Tilt the camera higher or lower |
+| Mouse wheel | Zoom in / out |
+| Click the game | Capture the mouse for camera control (happens automatically when a round starts) |
+| `Esc` | Release the mouse and pause |
+
+Movement is relative to the camera: `W` always runs away from the camera (into the
+screen), `S` toward it, `A` / `D` to the camera's left and right. If you'd rather not
+capture the mouse, hold a mouse button and drag to turn the camera instead. In the
+classic 2D view the camera is fixed.
+
+**Phones and tablets**
+
+Hold your device sideways (the game asks you to if it's upright). During a round,
+on-screen controls appear:
+
+| Touch | What it does |
+|-------|--------------|
+| Left thumb: put it down anywhere on the left half and drag | Move. The further you drag, the faster you run |
+| Right thumb: drag anywhere on the right half | Swing the camera around |
+| **JUMP** / **DIVE** buttons (bottom right) | Jump and dive |
+| **II** (top right) | Pause (in multiplayer: the room menu) |
+| Full-screen button (top right) | Hide the browser bars for a bigger picture (not on iPhones, whose browsers don't allow it) |
+| ◀ ▶ (bottom, while watching in multiplayer) | Switch who the camera follows |
+
+Menus work by tapping. Touching the screen brings the controls up and pressing a key
+hides them again, so a tablet with a keyboard or a touchscreen laptop works either
+way. On a slower phone, set **Settings → Quality** to Low.
+
+**Gamepads**
+
+Connect a controller (Xbox, PlayStation or any "standard" gamepad) and press a
+button. Left stick or d-pad: move. Right stick: camera. **A** / Cross: jump (and
+Ready / Continue on round cards). **B** or **X** / Circle or Square: dive.
+**Start**: pause. **LB** / **RB**: switch who you watch in multiplayer.
 
 **Movement tips**
 
@@ -40,66 +83,249 @@ Everything runs on your own computer. No internet connection or account is neede
 - **Jump + Dive** is your longest move. Jump, then press `Shift` near the top of the
   jump to fly much further than a jump alone.
 - Pressing `Space` a split second before you land still counts, so you can chain hops.
+- Ran off an edge by accident? You still have a split second to jump after leaving the
+  floor.
 
 ---
 
 ## 3. How a show works
 
-A **show** is three rounds against 11 computer-controlled players (12 in total).
-After each round, the players who didn't qualify are knocked out:
+On the main menu, pick how many rounds you want: **3, 4 or 5**. Each show then picks
+its rounds at random, like a TV game show running order. Every round has slots it
+can appear in:
 
-| Round | Name        | Type     | Players | Who moves on                    |
-|-------|-------------|----------|---------|---------------------------------|
-| 1     | Spin Sprint | Race     | 12      | First **8** across the finish   |
-| 2     | Tile Panic  | Survival | 8       | Last **4** still standing       |
-| 3     | Spin Arena  | Final    | 4       | Last **1** standing wins the crown |
+| Slot | Rounds |
+|------|--------|
+| **Round 1** (opener) | Spin Sprint, Conveyor Canyon, Bounce Bay, Hammer Hall, Piston Pass, Lagoon Leap, Tidal Run |
+| **Middle rounds** | Any opener race, plus Turntable Trail, Frosty Slopes, Drift Lifts, Gusty Gorge, Neon Nexus and Sky Spires; the survival rounds Tile Panic, Meteor Meadow, Blizzard Bluff, Pattern Panic and Bounce Blitz; and the party rounds Ribbon Rumble, Star Scramble, Goal Rush, Color Claim and Color Recall. A show has at most one survival round and one party round (two of each in a 5-round show). Team rounds only come up while at least 6 players are left. |
+| **Final** | Spin Arena, Cannon Clash, Pinball Pit, Crackle Pond or Crown Summit, picked at random |
+
+No round repeats within a show.
+
+You start with 11 computer players (12 in total). After each round, the players who
+didn't qualify are knocked out:
+
+| Show length | Players left after each round |
+|-------------|-------------------------------|
+| 3 rounds    | 8 → 4 → 1 winner              |
+| 4 rounds    | 9 → 6 → 3 → 1 winner          |
+| 5 rounds    | 10 → 8 → 6 → 3 → 1 winner     |
+
+During a round, the counter at the top shows how many spots are taken (races, e.g.
+"3/8 · Spots taken"; it changes to "You qualified!" once you finish), how many players
+are left (survival), or the score (party rounds). The row of icons under it shows every contestant,
+and a feed on the left announces who qualifies or gets knocked out.
 
 If you're eliminated, the show ends and your score is saved. Win the final to earn a
-**crown**.
+**crown**. Before each round, an intro card explains the goal and shows your personal
+best on that round. A **3-2-1-GO!** countdown starts the action.
 
-Before each round, an intro card explains the goal and shows your personal best on
-that level. A **3-2-1-GO!** countdown starts the action.
+---
+
+## 3b. Multiplayer: play with friends
+
+Up to **20 people** can play the same show.
+
+1. One person runs the game (`python run.py`); everyone opens the game in their browser.
+2. Press **Multiplayer**, type your name and press **Create room**. You get a
+   **4-letter room code** and become the host.
+3. Friends press **Multiplayer**, type the code and press **Join**.
+4. The host picks the number of rounds (1–5) and whether to fill empty spots with
+   **bots** ("Fill to 12" — the default — "Fill to 20" or "Off"), then presses **Start show**.
+
+A show needs at least one more player than it has rounds (2 players: 1 round,
+3 players: 2 rounds, and so on), so someone is knocked out every round. How many
+qualify scales with the number of players, for example with 20 players:
+
+| Show length | Players left after each round |
+|-------------|-------------------------------|
+| 3 rounds    | 20 → 13 → 7 → 1 winner        |
+| 5 rounds    | 20 → 17 → 13 → 10 → 5 → 1 winner |
+
+Good to know:
+
+- Rounds start by themselves after a short intro, and the game **never pauses** in
+  multiplayer. `Esc` opens a menu (to leave the room) while the round keeps going.
+- Finished the race or knocked out? You can **keep watching**. Press `←` / `→` to
+  switch who the camera follows.
+- Your own character always responds instantly; other players are shown a split
+  second behind so they move smoothly. The host's browser runs the bots and
+  obstacles in the background, so the host can even switch tabs. If the host
+  leaves, the next player becomes host and the current round restarts.
+- People who join while a show is running watch it and play in the next one.
+- Everyone's score, crowns and personal bests are saved to their **own** profile.
 
 ---
 
 ## 4. The rounds
 
-### Round 1: Spin Sprint (race)
+### Races: how they work
 
-Run from the bottom of the course to the **FINISH** arch at the top.
-The bar on the right edge of the screen shows everyone's progress (your dot is the
-big one with a white ring).
+Run from the start to the **FINISH** arch, far off in the distance: every race is a
+long course (around 9,000–10,500 px, two to three minutes for the field) made of
+**10–14 sections** in a row, so you can't see the finish from the start. As you reach
+each part, a label under the counter tells you where you are, e.g.
+"Section 7 of 14 · Zig-zag platforms". The bar on the right edge shows everyone's
+progress (your dot has a white ring and the label YOU); the small notches on its left
+mark where each section begins.
 
-Sections, in order:
+**Checkpoints** are the blue dashed lines with flags, one at (almost) every section.
+If you fall off, you drop back in at the last checkpoint you crossed, so a fall only
+costs you that section. Once you qualify, the game fast-forwards until the other spots
+are filled.
 
-1. **Spinner field**: three spinning bars. Jump over a bar just before it reaches
-   you, or slip through the lane between the two front spinners.
-2. **Gaps**: three jumps over empty space. Run at full speed and jump at the edge.
-3. **Sliding walls**: blue walls sweep left and right. They're too tall to jump, so
-   wait for an opening. Getting caught pushes you around.
-4. **Bumper field**: pink bumpers bounce you away hard. Weave between them.
-5. **Wobbly bridge**: a narrow bridge with two fast spinners. Stay in the middle and
-   time your jumps. This is where most falls happen.
-6. **Final stretch**: one giant spinner guards the finish.
+Before each race, the intro card shows the whole course as a strip of sections. Every
+race has its own signature sections and no section repeats within a race. Browse them
+all on the main menu under **Rounds**.
 
-**Checkpoints** are the blue dashed lines with flags. If you fall off, you drop back in
-at the last checkpoint you crossed.
+Sections you'll meet:
 
-Once you qualify, the game fast-forwards until the other spots are filled.
+| Section | What to do |
+|---|---|
+| Spinner field | Jump a spinning bar just before it reaches you, or slip between them. |
+| Island hops | Running jumps across gaps; some islands are narrow. |
+| Sliding walls | Walls sweep side to side; too tall to jump, so wait for an opening. |
+| Bumper maze | Pink bumpers bounce you away hard; weave between them. |
+| Spinner bridge | A narrow bridge with two fast spinners. Stay central and time your jumps. |
+| Zig-zag platforms | Platforms step left and right; jump where they overlap. |
+| Stepping stones | Rows of small stones; hop straight up the line where they overlap. |
+| Split path | Choose: a narrow shortcut plank swept by hammers on the left (quick if you time it), or a safer road with sliding blocks and bumpers on the right. |
+| Bounce pads / Bounce chain | Gaps too wide to jump: step on a glowing pad and fly across, sometimes pad after pad. |
+| Conveyor lanes / Cross belts / Express bridge | Belts carry you forward, back or sideways. |
+| Belt bridges | Three narrow belt bridges: fast but blocked, backward (a trap), or slow and safe. |
+| Snowball slope | Slippery ice with snowballs rolling down at you. |
+| Hammer walk / Giant hammers | Swinging hammers over a walkway or a wide hall. |
+| Drifting lifts | Moving platforms over the sea: wait until the next one lines up, then jump. |
+| Wind path / Windy islands | Gusts switch on and off; lean into them or wait. |
+| Turntables | Spinning discs carry you round; aim ahead of where you want to go. |
+| Piston corridor / Pop-up blocks / Piston plaza | Pistons punch from the walls and blocks rise from the floor; read the rhythm. |
+| Mystery doors | Rows of "?" doors: fakes burst open when you run into them, real ones stop you. A door someone has bumped shows a red X. The layout changes every round. |
+| Trust tiles | Only one hidden path of tiles holds you; fakes crack and drop. Safe tiles glow green once someone has stood on them, so watch where others go! |
+| Crumble bridge | Every tile drops a moment after you step on it (and grows back later): keep moving. |
+| Tilting platforms | They rock toward wherever players stand and slide you downhill. Stay near the middle. |
+| Log hurdles | Logs roll down the course at you: jump each one as it arrives. |
+| Cannon alley | Cannons on both sides fire balls across a narrow path. |
+| Shifting gates | Walls with one gap that slides side to side: run through when it lines up. |
+| Spinner forest / Giant sweeper | A grid of small spinners, or one huge bar sweeping the whole width. |
+| Hammer hops / Belt islands / Twister discs | Island hops with a hammer, a sideways belt, or a spinner riding a turntable. |
+| Hammer carousel / Hammer bridge | Hammer heads swung round on long arms from a central post. Watch the head coming round and slip past behind it. |
+| Vanishing floor / Blink hops | Glassy platforms that flicker, then vanish for a moment and come back. When one starts flashing, step onto a steady one. |
+| Bumper carousel / Bumper islands | Rings of bumpers turning round a post: wait for a gap, then go. On the islands they can bounce you into the sea! |
+| Big bouncers | Giant balls bounce along the course. Their shadow on the floor grows as they come down: run underneath while they're high. |
+| Balance beams | Three narrow beams over the sea with rotating hammers between them. Pick a beam, stay in the middle of it, and time the hammers. |
 
-### Round 2: Tile Panic (survival)
+### The races
 
-The floor is a grid of tiles. **Every tile you touch starts to crumble.** It turns
-orange, shakes, and disappears about a second later. Fall through a hole and you're out.
+Every race is set in its own world, with its own scenery and signature sections:
 
-- Don't stand still: your own tile is crumbling under you.
-- Don't sprint everywhere either: every tile you run over is one fewer for later.
-  Short hops from tile to tile last longest.
+| World | Looks like |
+|-------|------------|
+| Tropical | Palm-tree islands floating over a turquoise sea, green mountains |
+| Snow | Snowy peaks, floating ice islands with pine trees, falling snow |
+| Candy | Lollipops, donuts and gumdrops, pink and purple seas |
+| Sky | High above the clouds, with hot-air balloons and floating islands |
+| Water | Out at sea among sailing boats, buoys and sandy islands |
+| Future | A high-tech city skyline, glowing pylons and holo rings |
+| Neon | A night arena with glowing pillars, wireframe hills and a neon sunset |
+
+- **Spin Sprint** (tropical): spinners of every kind, rotating hammers, a spinner
+  bridge, rocking platforms, a giant sweeper and rolling logs.
+- **Conveyor Canyon** (future): conveyor belts. Pick the lane whose arrows point
+  toward the finish, cross a **vanishing glass floor**, then pick the right belt bridge.
+- **Bounce Bay** (water): gaps far too wide to jump. Run onto a glowing **bounce pad**
+  and it throws you across. You can't steer mid-flight, so line up first.
+- **Frosty Slopes** (snow): **ice** makes you slide, snowballs roll down at you and
+  **giant snowballs** bounce along the course.
+- **Hammer Hall** (candy): hammers everywhere, plus **balance beams** and a hammer
+  bridge. Wait for a hammer to pass, then run.
+- **Drift Lifts** (tropical sunset): **moving platforms** over the sea. Wait at the
+  edge until the next one slides in front of you, then jump.
+- **Gusty Gorge** (sky): **gusts of wind** switch on and off. Lean into the wind or
+  wait for it to stop.
+- **Turntable Trail** (candy): **spinning discs** carry you round, gumballs bounce
+  across and a **bumper carousel** turns between mystery doors.
+- **Piston Pass** (future): **pistons** punch out of the walls and blocks pop up out
+  of the floor. Watch the rhythm and slip through the gaps.
+- **Neon Nexus** (neon): bumper carousels, a flickering floor, blinking platforms,
+  rotating hammers and spinners under a neon sunset.
+- **Sky Spires** (sky): balance beams, blinking platforms, cloud lifts, bounce pads
+  and giant hammers high above the clouds.
+- **Lagoon Leap** (water): bouncing beach balls, sideways currents, a hammer
+  carousel, a buoy maze and driftwood rolling down the jetty.
+- **Tidal Run** (water): **the tide comes in!** A few seconds after the start the sea
+  rises up the course behind you, and anyone it catches is out. A fall near the back
+  can end your race, so keep up with the pack.
+
+### More survival rounds
+
+- **Pattern Panic** (neon): every few seconds a pattern lights up on the dance floor
+  (stripes, a checkerboard, rings, corners) and those tiles drop away a moment later,
+  then come back. Read the pattern and step onto a dark tile. You have **1 extra life**.
+- **Bounce Blitz** (candy): giant gumballs bounce all over an arena that slowly shrinks.
+  Watch the shadows: run underneath while a ball is up, and never be where it lands.
+  You have **1 extra life**.
+
+- **Meteor Meadow**: red target circles light up on the meadow, and a glowing meteor
+  smashes those tiles away about 2 seconds later. Step off any red tiles. Strikes
+  get more frequent over time. You have **1 extra life**.
+- **Blizzard Bluff**: gusts that change direction every few seconds (watch the
+  arrows on the snow) and snowballs rolling across the bluff. Lean into the wind,
+  stay away from the edge. You have **1 extra life**.
+
+### More finals
+
+- **Cannon Clash**: six cannons around the arena fire giant balls across it, faster
+  and faster, while the arena shrinks. Dodge or jump them.
+- **Pinball Pit**: super-bouncy bumpers fling you hard, and two spinning bars speed
+  up over time. The arena shrinks. Last one standing wins.
+- **Crackle Pond**: a frozen pond of thin ice. A tile cracks the first time someone
+  steps on it and breaks the second time, and the ice is slippery. Plan a path over
+  fresh tiles. Last one standing wins.
+- **Crown Summit**: a final race. The toughest sections of the show are stacked into
+  one long climb with a crown floating over the finish. The first player to grab it
+  wins the show.
+
+### Party rounds
+
+Party rounds come up in the middle of a show (at most one, or two in a 5-round show).
+There's no personal best for these rounds.
+
+- **Ribbon Rumble** (tag): some players start with a ribbon tail. Run into a player
+  who has one, or dive at them, to snatch it. Whoever holds a tail when the time runs
+  out qualifies. The counter shows **★ TAIL** while you hold one and **GRAB!** while
+  you don't.
+- **Star Scramble**: stars pop up all over the sky islands. Run through them to collect
+  them. Gold stars on the outer islands are worth 3. The first players to 10 stars
+  qualify. The counter shows your own stars.
+- **Goal Rush** (team): two teams and one giant ball. Push it, or dive into it, to get
+  it into the other team's goal. The team with fewer goals when time runs out is
+  knocked out. If it's level at full time, the next goal wins (**golden goal**).
+- **Color Claim** (team): every tile you run over turns your team's colour. Paint as
+  much as you can and repaint the other teams' tiles. Depending on the number of
+  players there are 2 to 4 teams. The team with the fewest tiles at the end is out.
+- **Color Recall**: the floor tiles flash bright colours, then go blank. A colour is
+  called out (its name appears on screen), and a moment later every tile that wasn't
+  that colour drops away. Remember where it was! You have **1 extra life**.
+
+Team rounds only come up while at least 6 players are left. The counter shows each
+team's score and which team you're on.
+
+### Tile Panic (survival)
+
+A round arena of large hexagonal tiles. **Every tile you touch starts to crumble**: it
+turns orange, shakes and drops away. Tiles you step on last about **1.4 seconds**;
+the computer players' tiles drop after 0.75 seconds.
+
+**You have 2 extra lives** in this round (the hearts next to the counter). Fall
+through and you drop back in on a safe tile; fall a third time and you're out.
+
+- Keep hopping from tile to tile: the one under you is always crumbling.
+- Each tile is wide, so start moving as soon as you land.
 - Holes can be **jumped**. Make sure the tile you land on isn't already orange.
-- Stay near the middle where there are more tiles around you.
-- After 30 seconds, random tiles begin to crumble on their own, so keep watching.
+- Head for areas with lots of untouched tiles, away from other players.
+- After 35 seconds, random tiles begin to crumble on their own.
 
-### Round 3: Spin Arena (final)
+### Spin Arena (final)
 
 A round platform with one huge beam sweeping around it.
 
@@ -122,6 +348,23 @@ A round platform with one huge beam sweeping around it.
 | Gap / void          | Empty space between platforms               | Jump (or jump + dive for big gaps)          |
 | Crumbling tile      | Orange, shaking tile                        | Step off now                                |
 | Checkpoint          | Blue dashed line with flags                 | Cross it to save your respawn point        |
+| Conveyor belt       | Purple strip with moving yellow arrows       | Go with it, or push hard against it        |
+| Ice                 | Shiny pale-blue floor                        | Make small, early turns; you'll slide      |
+| Bounce pad          | Glowing green pad with an arrow              | Step on it to be launched across a gap     |
+| Hammer              | Striped ball swinging on a rope              | Wait for it to swing past                  |
+| Snowball            | Big white ball rolling toward you            | Sidestep it                                |
+| Moving platform     | Yellow-edged slab sliding side to side       | Jump when it lines up                      |
+| Wind                | Fans, white streaks, faint arrows            | Lean into it or wait for it to stop        |
+| Spinning disc       | Striped turntable with a yellow centre       | It carries you round; aim ahead            |
+| Piston              | Yellow-and-navy striped block from a wall    | Pass while it's pulled back                |
+| Pop-up block        | Orange striped block rising from a dark slot | Go through a lane while it's down          |
+| Meteor target       | Red pulsing ring, red tiles                  | Get off the red tiles, fast                |
+| Cannon              | Navy cannon on the arena's edge              | Watch where it aims; dodge the ball        |
+| Rotating hammer     | Striped drum on an arm turning round a post  | Slip past just after a head goes by        |
+| Vanishing platform  | Glassy coloured panel; flashes before it goes | Get off when it flashes; it comes back     |
+| Bumper carousel     | Bumpers circling a centre bumper             | Wait for a gap in the ring                 |
+| Giant bouncing ball | Huge striped ball with a shadow below it     | Run under it while the shadow is small     |
+| Balance beam        | Narrow plank over the sea                    | Stay in the middle; watch for hammers      |
 | Finish line         | Checkered strip under a yellow FINISH arch  | Cross it!                                    |
 
 When you're stunned (little stars spin around your head), you can't move for a moment.
@@ -131,7 +374,7 @@ When you're stunned (little stars spin around your head), you can't move for a m
 ## 6. The tutorial
 
 **Main menu → Tutorial** (also offered automatically the first time you click
-*Play show*).
+**PLAY**).
 
 It's a short practice course with no rivals. Tip boxes at the top of the screen teach
 each move as you reach it:
@@ -160,19 +403,19 @@ Your progress is saved **on your computer** in `data/save.json`.
 |-----------------------------------------|-----------------------------------------------|
 | Qualify from the race                   | 100 + placement bonus + speed bonus           |
 | Placement bonus (race)                  | 15 × (8 − your place + 1); 1st place = 120     |
-| Speed bonus (race)                      | 3 for every second under 45s                   |
-| Survive Tile Panic                      | 150 + 1 per second survived                    |
-| Win the final                           | 650 + 1 per second survived                    |
-| Eliminated in the race                  | 20                                            |
-| Eliminated in a survival round          | 1 per second survived                          |
+| Speed bonus (race)                      | 3 for every second under 60s                   |
+| Qualify from a survival or party round  | 150 + 1 per second played                      |
+| Win the final                           | 650 + 1 per second played (Crown Summit: scored like a race) |
+| Eliminated in a race                    | 20                                            |
+| Eliminated in a survival or party round | 1 per second played                            |
 
 **Personal bests tracked**
 
 - Best show score
 - Furthest round reached (or "Won the final")
 - Crowns won, shows played, rounds qualified
-- Fastest time on Spin Sprint (only when you qualify) and on the tutorial
-- Longest survival time on Tile Panic and Spin Arena
+- Fastest time on every race (only when you qualify) and on the tutorial
+- Longest survival time on every survival round and final (party rounds have no personal best)
 
 New records are highlighted on the result screen. See them all under
 **Main menu → Personal bests**. The **Reset progress** button there clears stats and
@@ -198,7 +441,12 @@ records but keeps your name, colour and tutorial status.
 |-------------------------------------------|---------------------------------------------------------------------|
 | "Could not reach the game server"         | Make sure `python run.py` is still running in your terminal.        |
 | Browser didn't open                        | Open http://127.0.0.1:5000 yourself.                               |
-| Port 5000 already in use                   | Stop the other program, or change the port at the bottom of `run.py`. |
+| Port 5000 already in use                   | Stop the other program, or start with `WOBBLE_PORT=5001 python run.py`. |
+| "No room with code ..."                    | Check the 4 letters. Rooms close when everyone has left. |
+| Multiplayer feels laggy                     | The host's computer runs the round: a host on a fast computer and a good connection works best. |
 | Keys don't respond                          | Click on the game once so the browser window has focus.            |
-| Game paused by itself                      | It pauses when the window loses focus. Press `Esc` to resume.      |
+| Game paused by itself                      | It pauses when the window loses focus. Press `Esc` to resume. (Multiplayer never pauses.) |
+| A screen seems stuck                        | The game recovers from errors by itself and returns to the menu if needed. If it still looks stuck, make sure you're running the latest version (`git pull`), restart `python run.py`, then reload the page. |
 | Want a clean start                          | Delete `data/save.json` (or use **Reset progress**).                |
+| Game runs slowly or looks blurry           | It lowers its resolution automatically to stay smooth. On older computers, click **Graphics** on the main menu to switch to the classic 2D view. |
+| Screen is blank / 3D won't start            | Your browser may have WebGL turned off. The game switches to 2D automatically; updating the browser or graphics drivers enables 3D. |
