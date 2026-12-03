@@ -1,0 +1,7 @@
+# Only the game itself goes into the image (see Dockerfile).
+*
+!game
+!requirements.txt
+!wsgi.py
+!gunicorn.conf.py
+**/__pycache__
