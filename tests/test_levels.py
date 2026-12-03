@@ -3,8 +3,17 @@ import random
 
 import pytest
 
-from game.levels import (LEVELS, PHYSICS, PLAYER_COUNT, POOL, ROUND_OPTIONS, SHOW, dive_jump_distance,
-                         jump_distance, make_show)
+from game.levels import (
+    LEVELS,
+    PHYSICS,
+    PLAYER_COUNT,
+    POOL,
+    ROUND_OPTIONS,
+    SHOW,
+    dive_jump_distance,
+    jump_distance,
+    make_show,
+)
 
 
 def on_floor(level, x, y):
@@ -24,7 +33,7 @@ def test_show_levels_exist():
     assert counts == sorted(counts, reverse=True)
 
 
-@pytest.mark.parametrize("level", race_levels(), ids=lambda l: l["id"])
+@pytest.mark.parametrize("level", race_levels(), ids=lambda lvl: lvl["id"])
 def test_race_spawn_checkpoints_and_finish_on_floor(level):
     s = level["spawn"]
     for x in (s["x"], s["x"] + s["w"]):
@@ -52,6 +61,13 @@ def standable(level):
         for d in level.get("discs", [])
     ] + [
         {"x": t["x"], "y": t["y"], "w": t["w"], "h": t["h"]} for t in level.get("tilts", [])
+    ] + [
+        {"x": r["x"], "y": r["y"], "w": r["w"], "h": r["h"]} for r in level.get("ramps", [])
+    ] + [
+        {"x": e["x"], "y": e["y"], "w": e["w"], "h": e["h"]} for e in level.get("elevators", [])
+    ] + [
+        # Switch bridges slide out whenever someone steps on their button.
+        {"x": b["x"], "y": b["y"], "w": b["w"], "h": b["h"]} for b in level.get("bridges", [])
     ] + [
         # Disappearing platforms come back every few seconds.
         {"x": p["x"], "y": p["y"], "w": p["w"], "h": p["h"]} for p in level.get("blinks", [])
@@ -90,16 +106,33 @@ def can_reach(level, lower, upper):
     jump = jump_distance() + PHYSICS["radius"]
     dive = dive_jump_distance() + PHYSICS["radius"]
     limit = (dive if level["id"] == "practice" else jump) * 0.8
+    # Low gravity: jumps carry about 1 / 0.38 as far (world.js lowGrav).
+    if any(z["type"] == "lowgrav" and z["y"] <= upper["y"] + upper["h"] and lower["y"] <= z["y"] + z["h"]
+           for z in level.get("zones", [])):
+        limit /= 0.42
     return gap < limit
 
 
-@pytest.mark.parametrize("level", race_levels(), ids=lambda l: l["id"])
+def geyser_lift(level, upper):
+    """How high a geyser right at the foot of ``upper`` can throw you (0 if none)."""
+    best = 0
+    for z in level.get("zones", []):
+        if z["type"] == "geyser" and abs((z["y"]) - (upper["y"] + upper["h"])) <= 2 and \
+                z["x"] < upper["x"] + upper["w"] and upper["x"] < z["x"] + z["w"]:
+            best = max(best, z.get("power", 560) ** 2 / (2 * PHYSICS["gravity"]))
+    return best
+
+
+@pytest.mark.parametrize("level", race_levels(), ids=lambda lvl: lvl["id"])
 def test_race_course_can_be_completed(level):
     """There's a route from the start to the finish, and no platform is a dead end."""
     spans = standable(level)
     n = len(spans)
     edges = {i: [j for j in range(n) if i != j and can_reach(level, spans[i], spans[j])] for i in range(n)}
-    inside = lambda f, x, y: f["x"] <= x <= f["x"] + f["w"] and f["y"] <= y <= f["y"] + f["h"]
+
+    def inside(f, x, y):
+        return f["x"] <= x <= f["x"] + f["w"] and f["y"] <= y <= f["y"] + f["h"]
+
     s = level["spawn"]
     start = next(i for i, f in enumerate(spans) if inside(f, s["x"] + s["w"] / 2, s["y"] + s["h"] / 2))
     goal = next(i for i, f in enumerate(spans) if inside(f, level["bounds"]["w"] / 2, level["finish_y"] + 20))
@@ -123,23 +156,26 @@ def test_race_course_can_be_completed(level):
     assert len(back) == n, f"dead-end platforms: {[spans[i] for i in range(n) if i not in back]}"
 
 
-@pytest.mark.parametrize("level", race_levels(), ids=lambda l: l["id"])
+@pytest.mark.parametrize("level", race_levels(), ids=lambda lvl: lvl["id"])
 def test_race_courses_are_long_and_varied(level):
-    """Long enough that the finish is hidden in the distance at the start, with many sections."""
+    """4-5 long subsections, each a different kind of challenge from the one before,
+    leaning on the race's signature mechanic; long enough that the finish starts hidden."""
     if level["id"] == "practice":
         return
-    assert level["spawn"]["y"] - level["finish_y"] > 9000
-    assert len(level["sections"]) >= 9
-    assert len(set(level["sections"])) >= 7, "a course should mix at least seven kinds of section"
-    inner = [n for n in level["sections"] if n not in ("Start", "Finish")]
-    assert len(inner) == len(set(inner)), "no section should repeat within a race"
-    assert len(level["checkpoints"]) >= 7
+    assert level["spawn"]["y"] - level["finish_y"] > 5000
+    inner = level["sections"][1:-1]
+    cats = level["section_cats"][1:-1]
+    assert len(inner) == 4, inner
+    assert len(inner) == len(set(inner)), "no subsection should repeat within a race"
+    assert all(a != b for a, b in zip(cats, cats[1:])), f"two {cats} subsections in a row"
+    assert len(set(cats)) >= 3, "at least three kinds of challenge per race"
+    assert len(level["checkpoints"]) >= 5
     gaps = sorted(a["y"] - b["y"] for a, b in zip(level["checkpoints"], level["checkpoints"][1:]))
     assert gaps[-1] < 2000, "no stretch longer than 2000 px without a checkpoint"
 
 
 def test_every_round_in_the_pool_exists():
-    for kind, ids in POOL.items():
+    for ids in POOL.values():
         for level_id in ids:
             assert level_id in LEVELS
     assert len(POOL["race"]) >= 9 and len(POOL["survival"]) >= 3 and len(POOL["final"]) >= 3
@@ -174,16 +210,24 @@ def test_tutorial_has_a_dive_gap_and_tips():
 
 
 def test_races_each_have_their_own_character():
-    """Section types are spread out: none appears in more than four of the
-    fourteen races (even under another name), and every race has at least two
-    sections no more than one other race has."""
-    from collections import Counter
+    """Every subsection is built around real obstacles, no obstacle family turns up
+    in more than two races, and within a race no two subsections are the same mix."""
+    from collections import defaultdict
+
+    from game.courses import section_families
     races = [lvl for lvl in race_levels() if lvl["id"] != "practice"]
-    use = Counter(n for lvl in races for n in set(lvl["section_kinds"]) if n not in ("start", "finish"))
-    assert max(use.values()) <= 4, use.most_common(3)
+    used = defaultdict(set)
     for lvl in races:
-        rare = [n for n in set(lvl["section_kinds"]) if use.get(n, 99) <= 2]
-        assert len(rare) >= 2, (lvl["id"], rare)
+        fams = section_families(lvl)[1:-1]
+        assert all(fams), (lvl["id"], "a subsection with nothing to play with")
+        assert len({frozenset(f) for f in fams}) == len(fams), (lvl["id"], fams)
+        for f in fams:
+            for name in f:
+                used[name].add(lvl["id"])
+    too_many = {name: sorted(ids) for name, ids in used.items() if len(ids) > 2}
+    assert not too_many, too_many
+    kits = [frozenset(lvl["section_kinds"]) for lvl in races]
+    assert len(set(kits)) == len(kits)
 
 
 def test_every_level_has_a_world():
@@ -199,12 +243,15 @@ def test_every_level_has_a_world():
 
 def test_new_obstacles_are_used():
     races = [lvl for lvl in race_levels() if lvl["id"] != "practice"]
-    for kind in ("hammers", "blinks", "bouncers"):
-        assert sum(bool(lvl.get(kind)) for lvl in races) >= 3, kind
-    assert sum(any(b.get("orbit") for b in lvl.get("bumpers", [])) for lvl in races) >= 3
+    for kind in ("hammers", "blinks", "bouncers", "bridges", "switches", "elevators"):
+        assert sum(bool(lvl.get(kind)) for lvl in races) >= 2, kind
+    for ztype in ("laser", "geyser", "mud", "boost", "lowgrav", "ice", "wind", "conveyor", "stomper"):
+        want = 1 if ztype in ("ice", "conveyor") else 2
+        assert sum(any(z["type"] == ztype for z in lvl.get("zones", [])) for lvl in races) >= want, ztype
+    assert sum(any(f.get("glass") for f in lvl["floors"]) for lvl in races) >= 1
 
 
-@pytest.mark.parametrize("level", race_levels(), ids=lambda l: l["id"])
+@pytest.mark.parametrize("level", race_levels(), ids=lambda lvl: lvl["id"])
 def test_vanishing_platforms_always_leave_a_way_across(level):
     """In every row of disappearing platforms, at least one is there at any moment."""
     rows = {}
@@ -263,7 +310,7 @@ def tile_area(level):
     return {"x": t["x"], "y": t["y"], "w": t["cols"] * t["pitch"], "h": t["rows"] * t["pitch"]}
 
 
-@pytest.mark.parametrize("level", [l for l in LEVELS.values() if l["type"] == "team"], ids=lambda l: l["id"])
+@pytest.mark.parametrize("level", [lvl for lvl in LEVELS.values() if lvl["type"] == "team"], ids=lambda lvl: lvl["id"])
 def test_team_rounds_have_colours_and_spawns_on_the_floor(level):
     from game.levels import TEAM_COLORS
     spawns = level["team_spawns"]
@@ -354,3 +401,53 @@ def test_team_rounds_only_with_enough_players(players):
                 if LEVELS[r["level"]]["type"] == "team":
                     assert entering >= TEAM_MIN_PLAYERS, (players, plan)
                 entering = r["qualify"]
+
+
+
+# ---------------------------------------------------------------- height
+
+MAX_STEP = 14          # world.js STEP_UP: walk up without jumping
+JUMP_UP = 60           # a standing jump lifts your feet this high
+MANTLE = 30            # ...and you can pull yourself onto a ledge this far above them
+
+
+def heights(level, span):
+    """(height at the start-side edge, height at the far edge) of a floor or ramp."""
+    for r in level.get("ramps", []):
+        if (r["x"], r["y"], r["w"], r["h"]) == (span["x"], span["y"], span["w"], span["h"]):
+            return r["z0"], r["z1"]
+    for e in level.get("elevators", []):   # an elevator meets both its bottom and its top
+        if (e["x"], e["y"], e["w"], e["h"]) == (span["x"], span["y"], span["w"], span["h"]):
+            return min(e["z0"], e["z1"]), max(e["z0"], e["z1"])
+    for f in level.get("floors", []):
+        if (f["x"], f["y"], f["w"], f["h"]) == (span["x"], span["y"], span["w"], span["h"]):
+            return f.get("z", 0), f.get("z", 0)
+    return 0, 0
+
+
+@pytest.mark.parametrize("level", [lvl for lvl in race_levels() if lvl.get("ramps") or any(f.get("z") for f in lvl["floors"])],
+                         ids=lambda lvl: lvl["id"])
+def test_heights_are_climbable(level):
+    """Every rise on the way to the finish is a step, a jump or a jump and a pull-up."""
+    spans = standable(level)
+    for a in spans:
+        for b in spans:
+            if a is b or not can_reach(level, a, b):
+                continue
+            _, top_a = heights(level, a)
+            start_b, _ = heights(level, b)
+            rise = start_b - top_a
+            gap = a["y"] - (b["y"] + b["h"])
+            limit = MAX_STEP if gap <= 0 and rise <= MAX_STEP else JUMP_UP + MANTLE
+            if gap > 0:
+                limit = JUMP_UP   # across a gap you need to land on it, not climb its side
+            limit = max(limit, geyser_lift(level, b) - MAX_STEP)   # a geyser at its foot throws you up
+            assert rise <= limit, (level["id"], a, b, rise)
+
+
+def test_ramps_are_walkable_and_stairs_are_steps():
+    from game.courses import STAIRWAY_SCRAMBLE
+    for r in STAIRWAY_SCRAMBLE["ramps"]:
+        assert abs(r["z1"] - r["z0"]) / r["h"] <= 0.6, "no ramp steeper than about 30 degrees"
+    zs = sorted({f.get("z", 0) for f in STAIRWAY_SCRAMBLE["floors"]})
+    assert max(zs) >= 120 and 0 in zs

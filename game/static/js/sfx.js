@@ -527,6 +527,21 @@ export const sfx = {
     voice("o", "u", 300, 220, 0.5, { gain: 0.06, delay: 0.85 });
   },
   showOver: () => notes([784, 659, 523, 392], "triangle", 0.11, 0.13, 1.6, 0.4),
+  /** Level up: a rising sparkle and a chime. */
+  levelUp: () => {
+    duck(0.4, 1.4);
+    notes([659, 784, 988, 1319, 1568], "triangle", 0.15, 0.07, 1.4, 0.45);
+    tone(2093, 2093, 0.8, { type: "sine", gain: 0.06, delay: 0.38, vibrato: 12, wet: 0.6 });
+    noise(0.6, { freq: 7000, type: "highpass", gain: 0.035, delay: 0.3, wet: 0.5 });
+  },
+  /** Grabbing someone: a quick cloth "fwump". */
+  grab: () => { if (throttle("grab", 120)) { noise(0.08, { freq: 900, type: "bandpass", q: 1.2, gain: 0.12 }); thump(180, 0.08, 0.12); } },
+  /** A shove: whoosh and bonk. */
+  shove: () => { if (throttle("shove", 120)) { noise(0.16, { freq: 1400, type: "bandpass", q: 0.8, gain: 0.12, sweep: 400 }); thump(140, 0.12, 0.2, 0.05); } },
+  /** Wriggling free. */
+  breakFree: () => { if (throttle("breakfree", 200)) notes([523, 784], "triangle", 0.1, 0.06, 0.6, 0.2); },
+  /** An emote pops up. */
+  emote: () => { if (throttle("emote", 150)) ping(1175, 0.25, 0.07); },
 };
 
 // ---------------------------------------------------------------- ambience

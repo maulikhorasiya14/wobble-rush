@@ -23,6 +23,51 @@ export function makeBrain(skill) {
 }
 
 export function botIntent(b, w, dt) {
+  const it = moveIntent(b, w, dt);
+  it.grab = grabIntent(b, w, it, dt);
+  return it;
+}
+
+/**
+ * Grabbing: chase tail holders in Ribbon Rumble, tangle with opponents near
+ * the ball in Goal Rush, and now and then shove someone in the way. Held bots
+ * wriggle (jump) to break free.
+ */
+function grabIntent(b, w, it, dt) {
+  const br = b.brain, P = w.P;
+  if (P.grab_reach === undefined || w.level.no_grab || w.status !== "running") return false;
+  if (b.heldBy) {
+    if (b.z <= 0 && Math.random() < (1.5 + br.skill * 3) * dt) it.jump = true;
+    return false;
+  }
+  if (b.grab) return w.time < (br.holdUntil || 0);
+  if (b.grabCd > 0 || b.stun > 0 || b.z > 0 || b.diving || b.finished) return false;
+  const reach = 2 * w.R + P.grab_reach - 4;
+  for (const o of w.bodies) {
+    if (o === b || o.eliminated || o.hidden || o.falling || o.finished || o.heldBy || o.grabImm > 0) continue;
+    const dx = o.x - b.x, dy = o.y - b.y, d = Math.hypot(dx, dy);
+    if (d > reach || (dx * b.fx + dy * b.fy) / (d || 1) < 0.5) continue;
+    let rate = 0, hold = 0.12;   // grabs per second while someone's in reach; a short hold is a shove
+    if (w.game === "tag") {
+      if (o.tail && !b.tail && o.immune <= 0) { rate = 6 + br.skill * 10; hold = 0.6; }
+    } else if (w.type === "team") {
+      if (o.team !== b.team && w.ball && Math.hypot(o.x - w.ball.x, o.y - w.ball.y) < 170) {
+        rate = 0.8 + br.skill;
+        hold = Math.random() < 0.5 ? 0.12 : 0.7;
+      }
+    } else {
+      rate = 0.12 + br.skill * 0.12;   // races and survival: the odd cheeky shove
+      if (Math.random() < 0.3) hold = 0.5 + Math.random() * 0.6;
+    }
+    if (rate && Math.random() < rate * dt) {
+      br.holdUntil = w.time + hold;
+      return true;
+    }
+  }
+  return false;
+}
+
+function moveIntent(b, w, dt) {
   const br = b.brain;
   const it = { mx: 0, my: 0, jump: false, dive: false };
   if (b.stun > 0 || b.falling) return it;
@@ -81,6 +126,8 @@ export function botIntent(b, w, dt) {
       if (d > 30 && d < 80 && (dx * b.fx + dy * b.fy) / d > 0.85 && Math.random() < 0.3 + br.skill * 0.5) { it.dive = true; return it; }
     }
   }
+  // A laser that's on (or about to be), or a bridge that isn't out yet: wait for it.
+  if (b.z <= 0 && !b.diving && waitAhead(b, w)) { it.mx = it.my = 0; br.stuckT = Math.min(br.stuckT, 1); return it; }
   if (b.z <= 0 && !b.diving) {
     const bar = spinnerThreat(b, w, br);
     if (bar && L.bot_hesitation && !br.engaged) {
@@ -92,11 +139,87 @@ export function botIntent(b, w, dt) {
       }
     }
     if (!bar) br.engaged = false;
-    if (bar || gapAhead(b, w, br) || logAhead(b, w, br)) it.jump = true;
+    if (bar || gapAhead(b, w, br) || logAhead(b, w, br) || ledgeAhead(b, w)) it.jump = true;
   } else if (b.z > 0 && !b.diving && b.vz < 60 && shouldDive(b, w)) {
     it.dive = true;
   }
   return it;
+}
+
+function liftHeight(e, t) {   // same as elevatorHeight in world.js
+  const f = ((((t + (e.phase || 0)) / e.period) % 1) + 1) % 1;
+  const ease = (x) => 0.5 - 0.5 * Math.cos(Math.PI * x);
+  const u = f < 0.3 ? 0 : f < 0.5 ? ease((f - 0.3) / 0.2) : f < 0.8 ? 1 : 1 - ease((f - 0.8) / 0.2);
+  return e.z0 + (e.z1 - e.z0) * u;
+}
+
+function inRect(o, x, y) { return x >= o.x && x <= o.x + o.w && y >= o.y && y <= o.y + o.h; }
+
+/** Elevators: board only while it's down at your level; ride it until the ledge ahead is level. */
+function liftWait(b, w, ux, uy) {
+  const lifts = w.level.elevators;
+  if (!lifts || !lifts.length) return false;
+  const feet = b.gz + b.z;
+  const on = lifts.find((e) => inRect(e, b.x, b.y));
+  for (const d of [24, 44]) {
+    const x = b.x + ux * d, y = b.y + uy * d;
+    const e = lifts.find((q) => inRect(q, x, y));
+    if (on && e !== on) {
+      const top = w.surfaceTop(x, y);
+      return top !== null && Math.abs(top - feet) > 12;   // not up (or down) to that ledge yet
+    }
+    if (!on && e) {
+      const now = liftHeight(e, w.time), soon = liftHeight(e, w.time + 0.3);
+      return Math.abs(now - feet) > 8 || Math.abs(soon - feet) > 13;
+    }
+  }
+  return false;
+}
+
+function waitAhead(b, w) {
+  const sp = Math.hypot(b.vx, b.vy);
+  const ux = sp > 20 ? b.vx / sp : b.fx, uy = sp > 20 ? b.vy / sp : b.fy;
+  if (liftWait(b, w, ux, uy)) return true;
+  const tall = w.spinners.some((s) => s.tall);
+  if (!w.bridges.length && !tall && !w.zones.some((z) => z.type === "laser" || z.type === "stomper")) return false;
+  for (const d of [24, 44, 64]) {
+    const x = b.x + ux * d, y = b.y + uy * d;
+    for (const z of w.zones) {
+      if ((z.type === "laser" || z.type === "stomper") && (z.active || z.soon) && x >= z.x && x <= z.x + z.w && y >= z.y - 6 && y <= z.y + z.h + 6) return true;
+    }
+    for (const br of w.bridges) {
+      if (x >= br.x && x <= br.x + br.w && y >= br.y && y <= br.y + br.h) return !br.on || br.warn > 0.5;
+    }
+    // Turnstiles: don't step into the circle while an arm is about to sweep that spot.
+    if (tall && d === 44) {
+      for (const s of w.spinners) {
+        if (!s.tall) continue;
+        const dx = x - s.x, dy = y - s.y, r = Math.hypot(dx, dy);
+        if (r > s.arm + w.R || r < (s.hub || 0)) continue;
+        if (Math.hypot(b.x - s.x, b.y - s.y) <= s.arm + w.R) continue;   // already inside: keep going
+        const ang = Math.atan2(dy, dx), aw = Math.abs(s.omega) || 1;
+        for (let k = 0; k < s.arms; k++) {
+          let diff = ((ang - (s.angle + (k * Math.PI * 2) / s.arms)) * Math.sign(s.omega || 1)) % (Math.PI * 2);
+          if (diff < 0) diff += Math.PI * 2;
+          if (diff / aw < 0.55) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/** A step too high to walk up but low enough to jump (and pull yourself) onto, just ahead. */
+function ledgeAhead(b, w) {
+  if (!w.vertical) return false;
+  const sp = Math.hypot(b.vx, b.vy);
+  const ux = sp > 20 ? b.vx / sp : b.fx, uy = sp > 20 ? b.vy / sp : b.fy;
+  const feet = b.gz + b.z;
+  for (const d of [18, 34, 52]) {
+    const top = w.surfaceTop(b.x + ux * d, b.y + uy * d);
+    if (top !== null && top > feet + 14) return top <= feet + 88;
+  }
+  return false;
 }
 
 function trackStuck(b, w, br, dt) {
@@ -398,12 +521,12 @@ function waitForPlatform(b, w, br, base) {
   return true;
 }
 
-function airTime(P) {
-  return (2 * P.jump_speed) / P.gravity;
+function airTime(P, b = null) {
+  return (2 * P.jump_speed) / (P.gravity * (b?.lowGrav ? 0.38 : 1));   // low gravity: you float much further
 }
 
 function jumpLands(w, b, ux, uy, speed = w.P.max_speed * b.speedMul) {
-  const air = airTime(w.P);
+  const air = airTime(w.P, b);
   const reach = speed * air;
   return w.safeAt(b.x + ux * reach * 0.9, b.y + uy * reach * 0.9, air)
     && w.safeAt(b.x + ux * reach * 1.08, b.y + uy * reach * 1.08, air + 0.1);

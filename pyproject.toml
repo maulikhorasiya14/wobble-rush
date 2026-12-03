@@ -1,0 +1,15 @@
+# Tool settings only: the game is run from a checkout (see README.md), not installed.
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+extend-exclude = ["game/static"]
+
+[tool.ruff.lint]
+# Errors, unused code, import order, likely bugs, outdated syntax.
+select = ["E4", "E7", "E9", "F", "I", "B", "UP"]
+ignore = ["B905"]  # zip() over neighbouring items is uneven on purpose
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning:py_mini_racer.*"]

@@ -4,7 +4,6 @@ import random
 
 import pytest
 
-from game import storage
 from game.levels import MAX_ROOM_PLAYERS, make_show, qualify_counts
 from game.multiplayer import Lobby
 
@@ -12,8 +11,8 @@ from game.multiplayer import Lobby
 class FakeConn:
     """Stands in for a browser connection: records what the server sends."""
 
-    def __init__(self, save_path):
-        self.save_path = save_path
+    def __init__(self, player_id):
+        self.player_id = player_id
         self.id = None
         self.name = "Player"
         self.color = None
@@ -24,7 +23,12 @@ class FakeConn:
         self.owner = None
         self.closed = False
         self.dropped_at = None
-        self.save_path = save_path
+        self.fps = 0.0
+        self.slow = 0
+        self.look = {}
+        self.emotes = set()
+        self.last_emote = 0.0
+        self.ready = False
 
     def close(self, wait=False):
         self.closed = True
@@ -40,14 +44,18 @@ class FakeConn:
 
 
 @pytest.fixture
-def lobby():
-    return Lobby(rng=random.Random(1), timers=False)
+def lobby(db):
+    return Lobby(rng=random.Random(1), timers=False, db=db)
 
 
 @pytest.fixture
-def conn(tmp_path):
-    n = iter(range(1000))
-    return lambda: FakeConn(str(tmp_path / f"save{next(n)}.json"))
+def conn(db):
+    return lambda: FakeConn(db.new_player())
+
+
+def row(x, y, z=0, flags=0):
+    """A full state report body (see encodeBody in netsync.js)."""
+    return [x, y, z] + [0] * 17 + [flags]
 
 
 def say(lobby, c, **msg):
@@ -143,9 +151,12 @@ def test_bots_fill_the_show(lobby, conn):
 def test_states_go_to_host_and_snapshots_to_everyone(lobby, conn):
     code, host, (a, b) = make_room(lobby, conn, rounds=2)
     say(lobby, host, t="start")
-    say(lobby, a, t="state", s=[1.5, 2, "x", True], ev=[{"type": "jump", "x": 3, "y": 4}, {"type": "hack"}])
+    say(lobby, a, t="state", s=[1.5, 2, "x", True] + [0] * 17, ev=[{"type": "jump", "x": 3, "y": 4}, {"type": "hack"}])
     got = host.last("state")
-    assert got == {"t": "state", "id": a.id, "at": None, "s": [1.5, 2, 0, 0], "ev": [{"type": "jump", "x": 3, "y": 4}]}
+    assert got == {"t": "state", "id": a.id, "at": None, "s": [1.5, 2, 0, 0] + [0] * 17, "ev": [{"type": "jump", "x": 3, "y": 4}]}
+    # Rows too short to check are dropped.
+    say(lobby, a, t="state", s=[1, 2], ev=[])
+    assert len(host.last("state")["s"]) == 21
     say(lobby, a, t="snap", i=0)  # only the host may send snapshots
     assert "snap" not in b.kinds()
     say(lobby, host, t="snap", i=0, b=[])
@@ -181,10 +192,10 @@ def test_full_show_ends_with_a_winner_and_saves_stats(lobby, conn):
     assert host.last("show_over")["you"]["won"] is False
     assert a.last("room")["phase"] == "lobby"
 
-    saved = storage.load(a.save_path)
+    saved = lobby.db.load_profile(a.player_id)
     assert saved["stats"]["wins"] == 1 and saved["stats"]["shows_played"] == 1
     assert saved["personal_best"]["levels"][race]["best_time"] == 44.0
-    assert storage.load(b.save_path)["stats"]["shows_played"] == 1
+    assert lobby.db.load_profile(b.player_id)["stats"]["shows_played"] == 1
 
 
 def test_host_leaving_mid_round_hands_over_and_restarts(lobby, conn):
@@ -265,7 +276,7 @@ def test_host_game_worker_attaches_and_runs_the_round(lobby, conn):
     assert worker.last("attached") and host.sim is worker
     say(lobby, host, t="start")
     # Reports go straight to the worker, with their timestamp.
-    say(lobby, a, t="state", at=12.5, s=[1, 2], ev=[])
+    say(lobby, a, t="state", at=12.5, s=row(1, 2), ev=[])
     assert worker.last("state")["at"] == 12.5 and "state" not in host.kinds()
     # The worker's snapshots reach everyone, the host's page included.
     say(lobby, worker, t="snap", i=0, b=[])
@@ -291,7 +302,7 @@ def test_dropped_player_can_rejoin_the_round(lobby, conn):
     assert back.last("round")["index"] == 0
     assert any(p["id"] == a.id for p in host.last("room")["players"])
     # Their reports reach the host again.
-    say(lobby, back, t="state", at=1.0, s=[1, 2], ev=[])
+    say(lobby, back, t="state", at=1.0, s=row(1, 2), ev=[])
     assert host.last("state")["id"] == a.id
 
 
@@ -327,3 +338,46 @@ def test_snapshots_are_relayed_without_decoding(lobby, conn):
     say(lobby, host, t="start")
     lobby.handle(host, '{"t":"snap","i":0,"b":[]}')
     assert a.last("snap") == {"t": "snap", "i": 0, "b": []}
+
+
+def test_impossible_moves_are_dropped(lobby, conn, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr("game.multiplayer.time.monotonic", lambda: clock[0])
+    code, host, (a, b) = make_room(lobby, conn, rounds=2)
+    say(lobby, host, t="start")
+    level = __import__("game.levels", fromlist=["LEVELS"]).LEVELS[host.last("round")["level"]]
+    sx, sy = level["spawn"]["x"] + 20, level["spawn"]["y"] + 20
+
+    def report(x, y, ev=()):
+        before = len([m for m in host.sent if m["t"] == "state"])
+        say(lobby, a, t="state", s=row(x, y), ev=list(ev))
+        return len([m for m in host.sent if m["t"] == "state"]) > before
+
+    assert report(sx, sy)
+    clock[0] += 0.05
+    assert report(sx, sy - 11), "running pace is fine"
+    clock[0] += 0.05
+    assert not report(sx, level["finish_y"] - 10), "teleporting to the finish is not"
+    clock[0] += 0.05
+    assert not report(sx, level["finish_y"] - 10, ev=[{"type": "respawn"}]), "nor is a fake respawn there"
+    clock[0] += 0.05
+    assert report(sx, sy - 22), "the player carries on from where they really were"
+    assert not report(sx, sy - 22 - 5000)
+
+
+def test_looks_come_from_the_saved_profile_and_emotes_are_checked(lobby, conn):
+    host = conn()
+    lobby.db.update_profile(host.player_id, lambda p: (p["progress"].update(xp=10_000),
+                                                       p["equipped"].update(hat="top_hat")))
+    say(lobby, host, t="create", name="Host", color="#5b8cff", look={"hat": "cowboy"})
+    assert host.last("room")["players"][0]["look"]["hat"] == "top_hat"
+    say(lobby, host, t="emote", id="gg")       # level 18: unlocked at this XP
+    assert host.last("emote") == {"t": "emote", "from": host.id, "id": "gg"}
+    n = len(host.sent)
+    say(lobby, host, t="emote", id="cheer")    # too soon after the last one
+    assert len(host.sent) == n
+    guest = conn()
+    say(lobby, guest, t="join", code=host.last("joined")["code"], name="G", color="#ffd23f")
+    guest.last_emote = 0
+    say(lobby, guest, t="emote", id="gg")      # not unlocked for a new player
+    assert not [m for m in guest.sent if m["t"] == "emote"]

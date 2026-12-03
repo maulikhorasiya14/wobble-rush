@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Wobble Rush · stats</title>
+<style>
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 2em auto; max-width: 980px; padding: 0 1em; color: #1d1433; background: #faf8ff; }
+  h1 { margin: 0 0 0.2em; } h2 { margin: 1.4em 0 0.4em; font-size: 1.1em; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.6em; }
+  .tile { background: #fff; border: 1px solid #e4dcfb; border-radius: 10px; padding: 0.7em 0.9em; }
+  .tile b { display: block; font-size: 1.6em; } .tile span { color: #6d6390; font-size: 0.85em; }
+  table { border-collapse: collapse; width: 100%; background: #fff; border: 1px solid #e4dcfb; border-radius: 10px; overflow: hidden; }
+  th, td { text-align: left; padding: 0.35em 0.7em; border-bottom: 1px solid #f0ebff; } th { background: #f4f0ff; font-weight: 600; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .bar { height: 0.55em; background: #6c3cff; border-radius: 1em; }
+  .muted { color: #6d6390; }
+</style>
+</head>
+<body>
+<h1>Wobble Rush · last {{ s.days|length }} days</h1>
+<p class="muted">Anonymous: players are salted hashes, no IP addresses are stored. Add <code>&amp;format=json</code> for the raw numbers.</p>
+<div class="tiles">
+  <div class="tile"><b>{{ s.dau_today }}</b><span>players today</span></div>
+  <div class="tile"><b>{{ '%d%%' % (s.next_day_retention.rate * 100) if s.next_day_retention.rate is not none else '–' }}</b><span>came back the next day ({{ s.next_day_retention.came_back }}/{{ s.next_day_retention.players }})</span></div>
+  <div class="tile"><b>{{ ((s.sessions.median_seconds or 0) / 60)|round(1) }} min</b><span>median session ({{ s.sessions.count }} sessions)</span></div>
+  <div class="tile"><b>{{ '%d%%' % (s.rounds.completion_rate * 100) if s.rounds.completion_rate is not none else '–' }}</b><span>rounds finished ({{ s.rounds.finished }}/{{ s.rounds.started }}); quit {{ s.rounds.quit }}</span></div>
+  <div class="tile"><b>{{ '%d%%' % (s.matchmaking.success_rate * 100) if s.matchmaking.success_rate is not none else '–' }}</b><span>Quick Play found a room ({{ s.matchmaking.found }}/{{ s.matchmaking.attempts }})</span></div>
+  <div class="tile"><b>{{ s.rooms.average_people if s.rooms.average_people is not none else '–' }}</b><span>people per multiplayer show (+{{ s.rooms.average_bots or 0 }} bots, {{ s.rooms.shows }} shows)</span></div>
+  <div class="tile"><b>{{ s.disconnects }}</b><span>multiplayer disconnects</span></div>
+  <div class="tile"><b>{{ s.errors.count }}</b><span>crashes / script errors</span></div>
+</div>
+
+<h2>Players per day</h2>
+{% set top = (s.days|map(attribute='active')|max) or 1 %}
+<table><tr><th>Day</th><th>Active</th><th>New</th><th>Returning</th><th style="width:40%"></th></tr>
+{% for d in s.days %}<tr><td>{{ d.day }}</td><td class="n">{{ d.active }}</td><td class="n">{{ d.new }}</td><td class="n">{{ d.returning }}</td>
+<td><div class="bar" style="width: {{ (100 * d.active / top)|round }}%"></div></td></tr>{% endfor %}</table>
+
+<h2>Rounds people quit most</h2>
+<table><tr><th>Round</th><th>Started</th><th>Quit</th><th>Quit rate</th></tr>
+{% for r in s.most_quit %}<tr><td>{{ r.level }}</td><td class="n">{{ r.started }}</td><td class="n">{{ r.quit }}</td><td class="n">{{ (r.quit_rate * 100)|round|int }}%</td></tr>{% endfor %}</table>
+
+<h2>Rounds people lose most</h2>
+<table><tr><th>Round</th><th>Played</th><th>Lost</th><th>Loss rate</th></tr>
+{% for r in s.most_lost %}<tr><td>{{ r.level }}</td><td class="n">{{ r.won + r.lost }}</td><td class="n">{{ r.lost }}</td><td class="n">{{ (r.loss_rate * 100)|round|int }}%</td></tr>{% endfor %}</table>
+
+<h2>Performance (median FPS)</h2>
+<table><tr><th>Device</th><th>FPS</th></tr>
+{% for k, v in s.fps_median_by_device.items() %}<tr><td>{{ k }}</td><td class="n">{{ v }}</td></tr>{% else %}<tr><td colspan="2" class="muted">No data yet</td></tr>{% endfor %}</table>
+
+<h2>Most common errors</h2>
+<table><tr><th>Message</th><th>Count</th></tr>
+{% for m, n in s.errors.top %}<tr><td>{{ m }}</td><td class="n">{{ n }}</td></tr>{% else %}<tr><td colspan="2" class="muted">None</td></tr>{% endfor %}</table>
+</body>
+</html>

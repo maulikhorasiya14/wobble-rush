@@ -25,6 +25,16 @@ PHYSICS = {
     "bar_height": 24,      # spinning bars only hit you below this height
     "fall_time": 0.9,      # seconds of falling before respawn / elimination
     "coyote_time": 0.08,   # grace period to still jump just after running off an edge
+    # Grabbing (hold the grab key next to someone) and shoving (tap it).
+    "grab_reach": 26,      # how far past touching you can grab (px)
+    "grab_hold": 1.6,      # longest you can hold on
+    "grab_cooldown": 1.0,  # wait after letting go before grabbing again (0.5 s after a miss)
+    "grab_immune": 1.2,    # someone just let go of can't be grabbed again for this long
+    "grab_slow": 0.55,     # the grabber's running speed while holding
+    "held_slow": 0.3,      # the held player's speed
+    "shove_tap": 0.25,     # let go sooner than this and it's a shove
+    "shove_speed": 340,    # how hard a shove pushes (px/s)
+    "struggle": 2,         # jump presses that break free
 }
 
 PLAYER_COUNT = 12
@@ -45,10 +55,12 @@ PALETTE_NAMES = {
 }
 PALETTE = list(PALETTE_NAMES)
 
+# Computer players get everyday-sounding player names (made up, not real people),
+# so a room topped up with bots still feels lively; menus mark them subtly.
 BOT_NAMES = [
-    "Wobbles", "Bonk", "Squish", "Pip", "Noodle", "Mochi", "Gumdrop",
-    "Zippy", "Blip", "Taffy", "Doodle", "Pogo", "Fizz", "Sprout", "Bubbles",
-    "Jelly", "Wiggle", "Puddle", "Sprinkle", "Boing",
+    "MochiMax", "PixelPip", "SunnyRae", "Kiko22", "BlueBean", "TaroToss", "LunaLoop", "ZedZoom",
+    "NovaK", "RemyRun", "JunoJumps", "Aria88", "MiloMoo", "PabloB", "SashaSkip", "KenjiDash",
+    "IvyHop", "TheoTumble", "NiaNoodle", "OmarOops",
 ]
 
 
@@ -478,6 +490,8 @@ SLOTS = {
     "turntable_trail": ["middle"],  # too punishing as a first round
     "piston_pass": ["opener", "middle"],
     "lagoon_leap": ["opener", "middle"],
+    "stairway_scramble": ["middle"],   # climbing courses: not as a first round
+    "tower_trek": ["middle"],
     "neon_nexus": ["middle"],
     "tidal_run": ["opener", "middle"],
     "pattern_panic": ["middle"],
@@ -610,6 +624,7 @@ def make_show(rounds: int, rng=None, players: int | None = None) -> list[dict]:
 
 def game_data() -> dict:
     """Everything the browser needs to run the game."""
+    from . import progression
     return {
         "physics": PHYSICS,
         "levels": LEVELS,
@@ -623,6 +638,7 @@ def game_data() -> dict:
         "bot_names": BOT_NAMES,
         "tutorial_level": "practice",
         "team_colors": TEAM_COLORS,
+        "cosmetics": progression.catalog(),
         "team_names": TEAM_NAMES,
         "multiplayer": {
             "max_players": MAX_ROOM_PLAYERS,

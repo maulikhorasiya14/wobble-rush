@@ -19,7 +19,9 @@ export function setProgressBarInset(bottom, top = 0) {
   barTopInset = Math.max(0, top || 0);
 }
 
+import { elevatorHeight } from "./world.js";
 const TAU = Math.PI * 2;
+const HEIGHT_K = 0.35;   // classic view: raised things are drawn this much higher up the screen per px of height
 
 export class Renderer {
   constructor(canvas) {
@@ -28,6 +30,7 @@ export class Renderer {
     this.cam = { x: 0, y: 0, zoom: 1, shake: 0 };
     this.lastWorld = null;
     this.particles = [];
+    this.emotes = new Map();   // body id -> {id, until}
     this.stars = Array.from({ length: 90 }, () => ({
       x: Math.random() * VIEW_W, y: Math.random() * VIEW_H * 2,
       r: 0.6 + Math.random() * 1.8, tw: Math.random() * TAU,
@@ -43,6 +46,8 @@ export class Renderer {
     this.canvas.height = VIEW_H * this.dpr;
   }
 
+  applySettings({ reducedMotion = false } = {}) { this.reduced = reducedMotion; }
+
   /** Turn simulation events into particles and camera shake. */
   consume(events, followId) {
     for (const e of events) {
@@ -50,7 +55,7 @@ export class Renderer {
         case "land": this._burst(e.x, e.y, 6, "#ffffff", 60, 0.35, 3); break;
         case "hit":
           this._burst(e.x, e.y - 16, 10, "#ffe066", 160, 0.4, 3);
-          if (e.id === followId) this.cam.shake = 8;
+          if (e.id === followId && !this.reduced) this.cam.shake = 8;
           break;
         case "bump": this._burst(e.x, e.y - 10, 8, "#ffffff", 120, 0.3, 2.5); break;
         case "finish": this._confetti(e.x, e.y, 40); break;
@@ -58,6 +63,7 @@ export class Renderer {
         case "eliminated": this._burst(e.x, e.y, 14, "#ffffff", 120, 0.6, 3); break;
         case "checkpoint": this._confetti(e.x, e.y, 16); break;
         case "respawn": this._burst(e.x, e.y, 10, "#9ad8ff", 90, 0.5, 3); break;
+        case "emote": this.emotes.set(e.id, { id: e.emote, until: performance.now() + 2400 }); break;
       }
     }
   }
@@ -231,7 +237,19 @@ export class Renderer {
 
   _drawFloors(world, th) {
     const ctx = this.ctx;
-    for (const f of world.level.floors || []) {
+    // Ground-level floors first, then raised ones (lowest first) drawn as blocks.
+    const floors = [...(world.level.floors || [])].sort((a, b) => (a.z || 0) - (b.z || 0));
+    let rampsDrawn = !floors.some((f) => f.z > 0);
+    if (rampsDrawn) this._drawRamps(world, th);
+    for (const f of floors) {
+      if (f.z > 0 && !rampsDrawn) { this._drawRamps(world, th); rampsDrawn = true; }
+      if (f.z > 0) { this._drawBlock(f, th); continue; }
+      if (f.glass) {   // glass: only shows up when someone is close
+        const near = world.bodies.some((b) => !b.hidden && b.x > f.x - 80 && b.x < f.x + f.w + 80 && b.y > f.y - 80 && b.y < f.y + f.h + 80);
+        ctx.fillStyle = near ? "rgba(223,246,255,0.75)" : "rgba(223,246,255,0.06)";
+        ctx.fillRect(f.x, f.y, f.w, f.h);
+        continue;
+      }
       if (!this._visible(f.x, f.y, f.w, f.h + 30)) continue;
       ctx.fillStyle = th.side;
       roundRect(ctx, f.x, f.y + 8, f.w, f.h + 18, 16);
@@ -331,7 +349,62 @@ export class Renderer {
   }
 
   /** Belts, ice, wind, bounce pads and moving platforms (flat things on the floor). */
+  /** Mud, speed strips, low gravity, geysers, lasers, switch plates, bridges and glass. */
+  _drawNewZones(world) {
+    const ctx = this.ctx;
+    for (const z of world.zones) {
+      if (!this._visible(z.x, z.y, z.w, z.h)) continue;
+      if (z.type === "mud") { ctx.fillStyle = "rgba(122,75,42,0.9)"; ctx.fillRect(z.x, z.y, z.w, z.h); }
+      else if (z.type === "boost") {
+        ctx.fillStyle = "rgba(255,210,63,0.85)"; ctx.fillRect(z.x, z.y, z.w, z.h);
+        ctx.fillStyle = "#ffffff";
+        const off = (world.clock * 120) % 40;
+        for (let y = z.y + z.h - off; y > z.y + 10; y -= 40) {
+          for (let x = z.x + 30; x < z.x + z.w - 10; x += 60) {
+            ctx.beginPath(); ctx.moveTo(x - 12, y); ctx.lineTo(x, y - 12); ctx.lineTo(x + 12, y); ctx.lineTo(x, y - 5); ctx.fill();
+          }
+        }
+      } else if (z.type === "lowgrav") { ctx.fillStyle = "rgba(180,124,255,0.25)"; ctx.fillRect(z.x, z.y, z.w, z.h); }
+      else if (z.type === "geyser") {
+        const r = Math.min(z.w, z.h) / 2, n = Math.max(1, Math.round(Math.max(z.w, z.h) / (r * 2.8)));
+        for (let i = 0; i < n; i++) {
+          const t = (i + 0.5) / n;
+          const cx = z.w >= z.h ? z.x + z.w * t : z.x + z.w / 2, cy = z.w >= z.h ? z.y + z.h / 2 : z.y + z.h * t;
+          ctx.fillStyle = "#2b6f9e"; ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.fill();
+          if (z.active || z.soon) {
+            ctx.fillStyle = z.active ? "rgba(143,227,255,0.85)" : "rgba(143,227,255,0.35)";
+            ctx.beginPath(); ctx.ellipse(cx, cy - (z.active ? 40 : 8), r * 0.7, z.active ? 50 : 12, 0, 0, TAU); ctx.fill();
+          }
+        }
+      } else if (z.type === "stomper") {
+        ctx.fillStyle = z.active ? "rgba(90,84,112,0.95)" : z.soon ? "rgba(0,0,0,0.35)" : "rgba(0,0,0,0.12)";
+        ctx.fillRect(z.x, z.y, z.w, z.h);
+      } else if (z.type === "laser") {
+        ctx.fillStyle = "#2a2440";
+        ctx.fillRect(z.x - 6, z.y - 6, 12, z.h + 12); ctx.fillRect(z.x + z.w - 6, z.y - 6, 12, z.h + 12);
+        if (z.active || (z.soon && Math.sin(world.clock * 40) > 0)) {
+          ctx.fillStyle = z.active ? "#ff2a5a" : "rgba(255,42,90,0.4)";
+          ctx.fillRect(z.x, z.y + z.h / 2 - 3, z.w, 6);
+        }
+      }
+    }
+    for (const e of world.level.elevators || []) {
+      const lift = elevatorHeight(e, world.time) * HEIGHT_K;
+      ctx.fillStyle = "#8a6cc9"; ctx.fillRect(e.x, e.y - lift + 6, e.w, e.h + lift);
+      ctx.fillStyle = "#ffd23f"; ctx.fillRect(e.x, e.y - lift, e.w, e.h);
+    }
+    for (const s of world.switches) {
+      ctx.fillStyle = s.until > world.time ? "#3ddc97" : "#ff5f5f";
+      ctx.beginPath(); ctx.arc(s.x + s.w / 2, s.y + s.h / 2, Math.min(s.w, s.h) / 2, 0, TAU); ctx.fill();
+    }
+    for (const b of world.bridges) {
+      if (!b.on || (b.warn > 0 && Math.sin(world.clock * 30) < 0)) continue;
+      ctx.fillStyle = "rgba(64,217,255,0.9)"; ctx.fillRect(b.x, b.y, b.w, b.h);
+    }
+  }
+
   _drawExtras(world, th) {
+    this._drawNewZones(world);
     const ctx = this.ctx;
     // Tilting platforms: shaded toward the low side, with an arrow showing the lean.
     for (const t of world.tilts) {
@@ -717,7 +790,58 @@ export class Renderer {
 
   // ------------------------------------------------------------------ characters
 
+  /** A raised floor: a lighter top shifted up the screen by its height, over its side. */
+  _drawBlock(f, th) {
+    const ctx = this.ctx, lift = f.z * HEIGHT_K;
+    if (!this._visible(f.x, f.y - lift, f.w, f.h + lift + 30)) return;
+    ctx.fillStyle = th.side;
+    roundRect(ctx, f.x, f.y - lift + 8, f.w, f.h + lift + 10, 12);
+    ctx.fill();
+    ctx.fillStyle = "rgba(0,0,0,0.18)";
+    roundRect(ctx, f.x, f.y + f.h - 4, f.w, 16, 8);
+    ctx.fill();
+    ctx.fillStyle = th.floorA;
+    roundRect(ctx, f.x, f.y - lift, f.w, f.h, 12);
+    ctx.fill();
+    ctx.fillStyle = `rgba(255,255,255,${Math.min(0.45, f.z / 300)})`;
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.8)";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+
+  _drawRamps(world, th) {
+    const ctx = this.ctx;
+    for (const r of world.level.ramps || []) {
+      const near = r.y + r.h - r.z0 * HEIGHT_K, far = r.y - r.z1 * HEIGHT_K;
+      if (!this._visible(r.x, Math.min(near, far) - 10, r.w, Math.abs(near - far) + 40)) continue;
+      const g = ctx.createLinearGradient(0, near, 0, far);
+      g.addColorStop(0, th.floorB);
+      g.addColorStop(1, th.floorA);
+      ctx.fillStyle = th.side;
+      ctx.fillRect(r.x, Math.min(near, far), r.w, Math.abs(near - far) + 12);
+      ctx.fillStyle = g;
+      ctx.fillRect(r.x, Math.min(near, far), r.w, Math.abs(near - far));
+      ctx.strokeStyle = "rgba(255,255,255,0.6)";
+      ctx.lineWidth = 2;
+      for (let k = 1; k < 6; k++) {   // ridges across the slope
+        const y = near + (far - near) * (k / 6);
+        ctx.beginPath(); ctx.moveTo(r.x + 8, y); ctx.lineTo(r.x + r.w - 8, y); ctx.stroke();
+      }
+    }
+  }
+
+  /** A character, lifted up the screen by the height of what it stands on. */
   _drawBody(b, world, isFollowed) {
+    const lift = (b.gz || 0) * HEIGHT_K;
+    if (!lift) { this._drawBodyAt(b, world, isFollowed); return; }
+    this.ctx.save();
+    this.ctx.translate(0, -lift);
+    this._drawBodyAt(b, world, isFollowed);
+    this.ctx.restore();
+  }
+
+  _drawBodyAt(b, world, isFollowed) {
     const ctx = this.ctx, r = world.R, P = world.P;
     if (!this._visible(b.x - 40, b.y - 90, 80, 120)) return;
     let scale = 1;
@@ -735,6 +859,12 @@ export class Renderer {
         ctx.beginPath();
         ctx.ellipse(b.x, b.y + 2, r * 1.15, r * 0.55, 0, 0, TAU);
         ctx.stroke();
+        // The team's shape under the character too (colour-blind friendly).
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 11px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(["\u25CF", "\u25B2", "\u25A0", "\u25C6"][b.team % 4], b.x, b.y + r * 0.6 + 6);
       }
     }
     if (b.tail && !b.falling) {
@@ -771,6 +901,18 @@ export class Renderer {
       }
     }
     if (b.crown) crown(ctx, cx, cy - r - 10 + Math.sin(world.clock * 3) * 2);
+    const emote = this.emotes?.get(b.id);
+    if (emote && emote.until > performance.now()) {
+      const ey = cy - r - 42;
+      ctx.fillStyle = "rgba(255,255,255,0.95)";
+      ctx.beginPath();
+      ctx.arc(cx, ey, 15, 0, TAU);
+      ctx.fill();
+      ctx.font = "18px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(EMOTE_ICONS[emote.id] || "\u{1F642}", cx, ey + 1);
+    }
 
     // Name over your own character, and over every person in multiplayer.
     if (b.isHuman && !b.falling && (isFollowed || world.multiplayer)) {
@@ -881,6 +1023,11 @@ export function drawProgressBar(ctx, world, followId) {
 // ---------------------------------------------------------------- shapes
 
 /** The game's original character: a round gumdrop creature with an antenna. */
+const EMOTE_ICONS = {
+  wave: "\u{1F44B}", cheer: "\u{1F389}", laugh: "\u{1F602}", cry: "\u{1F62D}", heart: "\u{1F496}",
+  angry: "\u{1F624}", dizzy: "\u{1F635}", gg: "\u{1F91D}", shrug: "\u{1F937}",
+};
+
 export function drawBlob(ctx, b, r, clock) {
   const fx = b.fx || 0, fy = b.fy || 0;
   const step = Math.sin(b.walk * 2);

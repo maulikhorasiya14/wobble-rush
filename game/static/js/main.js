@@ -1,20 +1,26 @@
 // Game flow: menus, the 3-round show, the tutorial, HUD and personal bests.
 import { api } from "./api.js";
-import { Input } from "./input.js";
+import { ACTIONS, DEFAULT_KEYS, Input, keyName } from "./input.js";
 import { TouchControls } from "./touch.js";
-import { Multiplayer } from "./mp.js";
+import { Multiplayer, QUICK_CHAT } from "./mp.js";
 import { music } from "./music.js";
 import { ambience, at, setMusicVolume, setVolume, sfx, voicePitch } from "./sfx.js";
 import { Renderer, drawBlob, setProgressBarInset, VIEW_H } from "./render.js";
 import { CharacterPreview, Renderer3D, webglAvailable } from "./render3d.js";
 import { World } from "./world.js";
+import { ProgressUI } from "./progress.js";
+import { flush, startAnalytics, track } from "./analytics.js";
+import { applyI18n, currentLang, detectLang, LANGS, setLang, t } from "./i18n.js";
 
 const STEP = 1 / 120;
 const $ = (id) => document.getElementById(id);
 // Screens with a big card over the game, where the background can be drawn less often.
-const COVERED_SCREENS = new Set(["first", "howto", "records", "show", "tutdone", "pause", "mp", "lobby", "settings", "rounds"]);
+const COVERED_SCREENS = new Set(["first", "howto", "records", "show", "tutdone", "pause", "mp", "lobby", "settings", "rounds",
+  "locker", "challenges"]);
 const SCREENS = ["menu", "first", "howto", "records", "intro", "result", "show", "tutdone", "pause", "mp", "lobby",
-  "settings", "rounds"];
+  "settings", "rounds", "locker", "challenges"];
+// Screens with the emote bar (also shown during rounds on touch screens).
+const EMOTE_SCREENS = new Set(["lobby", "intro", "result", "show"]);
 
 // Graphics: 3D (three.js) by default, classic 2D when chosen or when WebGL is missing.
 const GRAPHICS_KEY = "wobble.graphics";
@@ -44,12 +50,26 @@ const touch = new TouchControls(input, {
 
 // ---- player settings (saved in this browser)
 const SETTINGS_KEY = "wobble.settings";
-const settings = { volume: 0.7, music: 0.5, sensitivity: 1, invertY: false, quality: "auto", showFps: false };
+const settings = {
+  volume: 0.7, music: 0.5, sensitivity: 1, invertY: false, quality: "auto", showFps: false,
+  keys: null,            // custom key bindings (null: the defaults)
+  reducedMotion: null,   // null: follow the device's "reduce motion" setting
+  symbols: false,        // team symbols as well as colours
+  bigText: false,
+  lang: null,            // null: the browser's language
+};
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")); } catch { /* defaults */ }
+const prefersReduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** Reduced motion: the player's choice, else the device's setting. */
+function reducedMotion() { return settings.reducedMotion ?? prefersReduced(); }
 function applySettings() {
   setVolume(settings.volume);
   setMusicVolume(settings.music);
-  renderer.applySettings?.(settings);
+  renderer.applySettings?.({ ...settings, reducedMotion: reducedMotion() });
+  input?.setBindings(settings.keys || DEFAULT_KEYS);
+  document.body.classList.toggle("reduced-motion", reducedMotion());
+  document.body.classList.toggle("big-text", !!settings.bigText);
+  document.body.classList.toggle("team-symbols", !!settings.symbols);
   document.getElementById("fps").classList.toggle("hidden", !settings.showFps);
 }
 function saveSettings() {
@@ -78,11 +98,22 @@ const app = {
 
 async function boot() {
   try {
-    [app.data, app.profile] = await Promise.all([api.levels(), api.profile()]);
+    [app.data, app.profile] = await Promise.all([api.levels(), api.profile(), setLang(settings.lang || detectLang())]);
+    applyI18n();
   } catch (err) {
     showError(`Could not reach the game server: ${err.message}`);
     return;
   }
+  app.progress = new ProgressUI({
+    app, api, showScreen, drawPreview, sfx, showError, showInfo, celebrate: () => celebrate(true),
+    sendEmote, onProfile: refreshMenu, toggleChat: () => toggleQuickChat(), t,
+  });
+  const device = touch.touchMode ? "touch" : "desktop";
+  app.reportError = startAnalytics({ device, lang: currentLang(), graphics, returning: app.profile.stats.shows_played > 0 });
+  // Frame rate while playing, once a minute (to spot devices that struggle).
+  setInterval(() => {
+    if (app.mode === "play" && fpsAvg > 0) track("perf", { fps: Math.round(1 / fpsAvg), device, graphics });
+  }, 60000);
   buildMenu();
   // Phones held upright: ask for landscape. Tiny desktop windows: ask for room.
   const updateSmall = () => {
@@ -148,6 +179,7 @@ async function boot() {
         alpha = Math.min(1, acc / STEP);
       }
       const events = app.world.events;
+      if (!mp && app.mode === "play") recordTrace(events);
       renderer.consume(events, followId());
       handleEvents(events);
       events.length = 0;
@@ -168,6 +200,13 @@ async function boot() {
     if (!covered || app.drawDt >= 1 / 20) {
       renderer.draw(app.world, followId(), app.paused ? 0 : app.drawDt, alpha);
       app.drawDt = 0;
+    }
+    // The crown screen: the podium (or your character holding its victory pose).
+    if (app.screen === "show" && app.podium?.length && preview) {
+      preview.drawPodium($("show-podium"), app.podium);
+    } else if (app.screen === "show" && app.showLook) {
+      const L = app.showLook;
+      drawPreview($("show-preview"), L.color, L.crown, L.look, L.pose);
     }
     updateMusic();
     updateAmbience();
@@ -244,6 +283,7 @@ document.addEventListener("pointerlockchange", () => {
 let errorCount = 0, errorWindowStart = 0;
 function recoverFromError(err) {
   console.error("Wobble Rush recovered from an error:", err);
+  app.reportError?.(err?.message || err, "recovered", 0, err?.stack);
   const now = performance.now();
   if (now - errorWindowStart > 3000) { errorWindowStart = now; errorCount = 0; }
   errorCount++;
@@ -271,6 +311,7 @@ function showScreen(name) {
   app.screen = name;
   if (name) unlockMouse();
   for (const s of SCREENS) $(`screen-${s}`).classList.toggle("hidden", s !== name);
+  updateEmoteBar();
   // Keyboard shortcuts drive the menus, so don't leave a stale button focused.
   if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
 }
@@ -364,17 +405,18 @@ function buildRoundsPicker() {
 function refreshRoundsPicker() {
   const n = chosenRounds();
   for (const b of $("rounds-options").children) b.classList.toggle("active", Number(b.textContent) === n);
-  $("show-meta").textContent = `${n} random rounds \u00b7 12 players \u00b7 1 crown`;
+  $("show-meta").textContent = t("menu.showMeta", "{n} random rounds · 12 players · 1 crown", { n });
 }
 
 function refreshMenu() {
   const p = app.profile;
   $("name-input").value = p.name;
   for (const b of $("swatches").children) b.classList.toggle("active", b.dataset.color === p.color);
-  drawPreview($("preview"), p.color);
+  drawPreview($("preview"), p.color, false, app.progress.look());
+  app.progress.refresh();
   const s = p.stats, pb = p.personal_best;
   $("menu-stats").innerHTML = "";
-  for (const [icon, label, value] of [["\u265B", "Crowns", s.wins], ["\u2605", "Best score", pb.best_score], ["\u25B6", "Shows", s.shows_played]]) {
+  for (const [icon, label, value] of [["\u265B", t("stats.crowns", "Crowns"), s.wins], ["\u2605", t("stats.best", "Best score"), pb.best_score], ["\u25B6", t("stats.shows", "Shows"), s.shows_played]]) {
     const span = document.createElement("span");
     const i = document.createElement("i");
     i.textContent = icon;
@@ -386,8 +428,8 @@ function refreshMenu() {
   $("hero-name").textContent = p.name;
 }
 
-function drawPreview(canvas, color, crown = false) {
-  if (preview) { preview.draw(canvas, color, crown); return; }
+function drawPreview(canvas, color, crown = false, look = null, pose = null, emote = null) {
+  if (preview) { preview.draw(canvas, color, crown, look, pose, emote); return; }
   const ctx = canvas.getContext("2d");
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -422,7 +464,120 @@ function attractTick() {
   const leader = w.bodies.filter((b) => !b.finished).sort((a, b) => a.y - b.y)[0];
   if (leader) app.attractFollow = leader.id;
   if (w.status === "ended" || w.time > 90) startAttract(true);
-  if (app.screen === "menu") drawPreview($("preview"), app.profile.color);
+  if (app.screen === "menu") drawPreview($("preview"), app.profile.color, false, app.progress.look(), null, takeMenuEmote());
+}
+
+// ------------------------------------------------------------------ emotes
+
+let menuEmote = null;
+function takeMenuEmote() { const e = menuEmote; menuEmote = null; return e; }
+
+/** Play one of your emotes: on your character in a round, or over you in menus. */
+function sendEmote(id) {
+  if (!id || !(app.profile.owned || []).includes(id)) return;
+  const now = performance.now();
+  if (now - (sendEmote.at || 0) < 1200) return;   // (the server allows one every 1.2 s too)
+  sendEmote.at = now;
+  sfx.emote();
+  if (app.mp) { app.mp.send({ t: "emote", id }); return; }
+  const me = app.world?.human;
+  if (me && (app.mode === "play" || app.mode === "result" || app.mode === "intro")) {
+    app.world.events.push({ type: "emote", id: me.id, emote: id, x: me.x, y: me.y });
+  } else {
+    menuEmote = id;
+  }
+}
+
+/** The quick-chat list during a round (T, or the chat button on touch screens). */
+function toggleQuickChat(open) {
+  const menu = $("qc-menu");
+  const show = open ?? menu.classList.contains("hidden");
+  if (show && !menu.childElementCount) {
+    Object.entries(QUICK_CHAT).forEach(([id, text], i) => {
+      const b = document.createElement("button");
+      b.innerHTML = `<kbd>${(i + 1) % 10}</kbd> `;
+      b.append(t(`chat.${id}`, text));
+      b.addEventListener("click", (e) => { e.currentTarget.blur(); app.mp?.chat(id); toggleQuickChat(false); });
+      menu.append(b);
+    });
+  }
+  menu.classList.toggle("hidden", !show || !app.mp);
+}
+
+/** Team names with a shape, so teams don't depend on telling colours apart. */
+const TEAM_SYMBOLS = ["\u25CF", "\u25B2", "\u25A0", "\u25C6"];   // ● ▲ ■ ◆
+function teamLabels(level) {
+  return (level.team_names || []).map((n, i) => `${TEAM_SYMBOLS[i]} ${n}`);
+}
+
+/**
+ * The top three of the show's last round (the final), for the podium:
+ * finishers in order, then whoever was still standing, then the last knocked out.
+ */
+function podiumOf(world, plan, reached) {
+  if (!world || reached < plan.length) return [];
+  const by = (id) => world.bodies.find((b) => b.id === id);
+  const order = [...(world.finishers || []).map(by)];
+  for (const b of world.bodies) if (!b.eliminated && !order.includes(b)) order.push(b);
+  for (const id of [...(world.eliminatedOrder || [])].reverse()) if (!order.includes(by(id))) order.push(by(id));
+  for (const b of world.bodies) if (!order.includes(b)) order.push(b);
+  return order.filter(Boolean).slice(0, 3).map((b) => ({ color: b.color, look: b.look || null, pose: b.look?.pose || "wave_pose", name: b.name }));
+}
+
+function showPodium(entries) {
+  app.podium = entries;
+  $("show-podium").classList.toggle("hidden", !entries.length || !preview);
+  $("show-preview").classList.toggle("hidden", !!entries.length && !!preview);
+}
+
+/** A shareable 1200x630 "I won the crown!" picture. */
+async function shareVictory() {
+  const c = document.createElement("canvas");
+  c.width = 1200; c.height = 630;
+  const g = c.getContext("2d");
+  const bg = g.createLinearGradient(0, 0, 1200, 630);
+  bg.addColorStop(0, "#6c3cff"); bg.addColorStop(1, "#ff4fa0");
+  g.fillStyle = bg; g.fillRect(0, 0, 1200, 630);
+  const pic = document.createElement("canvas");
+  pic.width = pic.height = 520;
+  drawPreview(pic, app.profile.color, true, app.progress.look(), app.profile.equipped?.pose || "wave_pose");
+  g.drawImage(pic, 700, 110, 480, 480);
+  g.fillStyle = "#ffd23f";
+  g.font = "700 70px Fredoka, sans-serif";
+  g.fillText(t("share.title", "I WON THE CROWN!"), 60, 220);
+  g.fillStyle = "#ffffff";
+  g.font = "600 46px Fredoka, sans-serif";
+  g.fillText(app.profile.name, 60, 300);
+  g.font = "500 34px Fredoka, sans-serif";
+  const lvl = app.profile.level?.level ?? 1;
+  g.fillText(t("share.stats", "Level {level} · {crowns} crowns", { level: lvl, crowns: app.profile.stats.wins }), 60, 360);
+  g.font = "700 54px Fredoka, sans-serif";
+  g.fillText("Wobble Rush", 60, 540);
+  g.font = "500 28px Fredoka, sans-serif";
+  g.fillText(location.host, 60, 585);
+  const blob = await new Promise((r) => c.toBlob(r, "image/png"));
+  const file = new File([blob], "wobble-rush-crown.png", { type: "image/png" });
+  try {
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: "Wobble Rush", text: t("share.text", "I won the crown in Wobble Rush!"), url: location.origin });
+      return;
+    }
+  } catch { /* fall through to a download */ }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function updateEmoteBar() {
+  const bar = $("emote-bar");
+  if (!bar) return;
+  const inPlay = (app.mode === "play" || app.mode === "tutorial") && !app.screen;
+  bar.classList.toggle("hidden", !(EMOTE_SCREENS.has(app.screen) || (inPlay && touch.touchMode && app.mode !== "tutorial")));
+  bar.classList.toggle("in-play", inPlay);
+  bar.classList.toggle("mp", !!app.mp);
+  if (!EMOTE_SCREENS.has(app.screen) && !inPlay) toggleQuickChat(false);
 }
 
 function makeBots(n, avoid = null) {
@@ -435,7 +590,19 @@ function makeBots(n, avoid = null) {
     color: colors[(i * 5 + 3) % colors.length],
     isHuman: false,
     skill: 0.2 + Math.random() * 0.65,
+    look: randomLook(),
   }));
+}
+
+/** Bots wear a random mix of level-unlock cosmetics (challenge rewards stay special). */
+function randomLook() {
+  const items = app.data.cosmetics?.items || [];
+  const pick = (kind, chance) => {
+    if (Math.random() > chance) return null;
+    const pool = items.filter((c) => c.kind === kind && c.unlock.level);
+    return pool.length ? pool[Math.floor(Math.random() * pool.length)].id : null;
+  };
+  return { hat: pick("hat", 0.45), pattern: pick("pattern", 0.3), tip: pick("tip", 0.35), accessory: pick("accessory", 0.3), pose: null };
 }
 
 // ------------------------------------------------------------------ show
@@ -458,8 +625,8 @@ async function startShow() {
   } finally {
     app.starting = false;
   }
-  const human = { id: "you", name: app.profile.name, color: app.profile.color, isHuman: true };
-  app.show = { id, plan, round: 0, roster: [human, ...makeBots(app.data.players - 1, human.color)], results: [], records: [] };
+  const human = { id: "you", name: app.profile.name, color: app.profile.color, isHuman: true, look: app.progress.look() };
+  app.show = { id, plan, round: 0, roster: [human, ...makeBots(app.data.players - 1, human.color)], results: [], records: [], traces: [] };
   wipe(showIntro);
 }
 
@@ -468,7 +635,6 @@ function showIntro() {
   const lvl = app.data.levels[cfg.level];
   const total = app.show.plan.length;
   const final = app.show.round === total - 1;
-  const n = app.show.roster.length;
   app.mode = "intro";
   $("hud").classList.add("hidden");
   // Preview the level behind the card.
@@ -492,7 +658,7 @@ function categoryOf(lvl, final = false) {
 /** The round intro card (single player and multiplayer). */
 function fillIntro(lvl, cfg, roster) {
   const n = roster.length;
-  $("intro-round").textContent = `Round ${cfg.index + 1} of ${cfg.total}`;
+  $("intro-round").textContent = t("round.of", "Round {i} of {n}", { i: cfg.index + 1, n: cfg.total });
   const badge = $("intro-type");
   const cat = categoryOf(lvl, cfg.final);
   badge.textContent = cat.toUpperCase();
@@ -555,9 +721,10 @@ function isMe(p) {
 /** Small gumdrop icon for player rows, the HUD and the feed. */
 function playerIcon(p, extra = "") {
   const el = document.createElement("span");
-  el.className = `pi ${extra} ${isMe(p) ? "you" : ""}`;
+  const bot = p.isHuman === false;
+  el.className = `pi ${extra} ${isMe(p) ? "you" : ""} ${bot ? "bot" : ""}`;
   el.style.setProperty("--c", p.color);
-  el.title = p.name;
+  el.title = bot ? `${p.name} (${t("common.bot", "computer player")})` : p.name;
   return el;
 }
 
@@ -588,8 +755,10 @@ function beginRound() {
   // Reuse the world shown behind the intro card so the camera glides into place.
   if (app.world && app.world.level === lvl && app.world.status === "countdown") app.world.countdown = 3;
   else app.world = new World(lvl, app.data.physics, app.show.roster, { qualify: cfg.qualify, countdown: 3 });
+  app.trace = { rows: [], next: 0, respawned: false };
+  track("round_start", { level: cfg.level, mode: "solo", index: app.show.round });
   renderer.cinematic?.("play");
-  enterPlay("play", lvl, `Round ${app.show.round + 1} of ${app.show.plan.length}`);
+  enterPlay("play", lvl, t("round.of", "Round {i} of {n}", { i: app.show.round + 1, n: app.show.plan.length }));
 }
 
 function enterPlay(mode, lvl, roundLabel) {
@@ -609,8 +778,8 @@ function enterPlay(mode, lvl, roundLabel) {
   $("hud-round").textContent = roundLabel;
   app.lastSection = null;
   const look = graphics === "3d" ? " \u00b7 Mouse look \u00b7 Wheel zoom" : "";
-  $("hud-keys").textContent = `WASD move${look} \u00b7 SPACE jump \u00b7 SHIFT dive \u00b7 `
-    + (app.mp ? "ESC menu (the game keeps going)" : "ESC pause");
+  $("hud-keys").textContent = `${keyHint()}${look} \u00b7 `
+    + (app.mp ? t("hint.mpMenu", "T chat · ESC menu (the game keeps going)") : t("hint.pause", "ESC pause"));
   $("hud-level").textContent = lvl.name;
   const best = pbFor(lvl.id);
   $("hud-pb").textContent = best == null ? "--" : `${best.toFixed(2)}s`;
@@ -696,7 +865,7 @@ function updateSection(w) {
   const i = spans.findIndex((s) => me.y >= s.y0 && me.y <= s.y1);
   if (i < 0 || i === app.lastSection) return;
   app.lastSection = i;
-  el.textContent = `Section ${i + 1} of ${spans.length} \u00b7 ${spans[i].name}`;
+  el.textContent = t("hud.section", "Section {i} of {n} · {name}", { i: i + 1, n: spans.length, name: spans[i].name });
   el.classList.remove("hidden");
   el.style.animation = "none";
   void el.offsetWidth;
@@ -718,7 +887,7 @@ function setStatus(w) {
     sub = `Your stars \u00b7 ${Math.min(w.finishers.length, w.qualify)} of ${w.qualify} spots taken`;
   } else if (w.type === "team") {
     const me = w.bodies.find((b) => b.id === followId());
-    const names = w.level.team_names;
+    const names = teamLabels(w.level);
     const total = w.paint ? w.paint.length : 0;
     const score = (t) => (w.paint ? `${Math.round((100 * w.teamScore[t]) / total)}%` : w.teamScore[t]);
     big = [...Array(w.teamCount).keys()].map(score).join(" \u2013 ");
@@ -728,10 +897,10 @@ function setStatus(w) {
     big = `${Math.min(w.finishers.length, w.qualify)}/${w.qualify}`;
     // "Spots taken", not "Qualified": under the count, "Qualified" read as if *you* had.
     if (w.human?.finished) sub = w.status === "running" && !app.mp ? "You qualified! · fast-forward" : "You qualified!";
-    else sub = "Spots taken";
+    else sub = t("hud.spotsTaken", "Spots taken");
   } else {
     big = String(w.aliveBodies().length);
-    sub = w.qualify === 1 ? "Left · last one wins" : `Left · ${w.qualify} qualify`;
+    sub = w.qualify === 1 ? t("hud.lastOneWins", "Left · last one wins") : t("hud.leftQualify", "Left · {n} qualify", { n: w.qualify });
     const st = w.recallState?.(w.time);
     if (st && st.phase !== "wait") {
       const R = w.level.recall;
@@ -743,6 +912,9 @@ function setStatus(w) {
     sub += ` · ${"\u2665".repeat(w.human.lives)}${w.human.lives ? "" : "last life"}`;
   }
   const watched = app.mp?.watching();
+  // Knocked out of a multiplayer show: you can stay and watch, or go straight to a new one.
+  const out = !!app.mp && !!app.mp.own()?.eliminated;
+  $("btn-newshow").classList.toggle("hidden", !out);
   if (watched) {
     sub += watched.id === app.mp.me
       ? " · \u2190 \u2192 to watch others"
@@ -797,7 +969,7 @@ function handleEvents(events) {
     if (app.mode === "tutorial" && e.id === hid && ["jump", "dive", "checkpoint"].includes(e.type)) app.tutSkills?.add(e.type);
     if (app.mode === "play" && (e.type === "finish" || e.type === "eliminated" || e.type === "left")) {
       const body = byId(e.id);
-      const text = e.type === "finish" ? "qualified!" : e.type === "left" ? "left the game" : "eliminated";
+      const text = e.type === "finish" ? t("feed.qualified", "qualified!") : e.type === "left" ? t("feed.left", "left the game") : t("feed.out", "eliminated");
       if (body) addFeed(body, text, e.type === "finish" ? "good" : "bad");
     }
     if (e.type === "go") banner("GO!");
@@ -805,7 +977,7 @@ function handleEvents(events) {
     else if (e.type === "tag" && e.from === hid) banner("Tail snatched!", "small bad");
     else if (e.type === "goal") {
       const me = byId(hid);
-      const names = app.world.level.team_names;
+      const names = teamLabels(app.world.level);
       banner(`GOAL! ${names[e.team]}`, me && me.team !== e.team ? "bad" : "");
     } else if (e.type === "overtime") banner("Golden goal!", "small");
     else if (e.type === "call") banner(`${app.world.level.recall.names[e.c]}!`);
@@ -813,7 +985,7 @@ function handleEvents(events) {
     else if (e.type === "finish" && e.id === hid) {
       if (app.mode === "tutorial") banner("Finished!");
       else {
-        banner(e.place <= app.world.qualify ? "Qualified!" : "Finished", "");
+        banner(e.place <= app.world.qualify ? t("result.qualified", "Qualified!") : t("result.finished", "Finished"), "");
         if (!app.mp) app.fastForward = true; // skip waiting for the others
       }
     } else if (e.type === "fall" && e.id === hid && app.world.type === "race") {
@@ -821,10 +993,10 @@ function handleEvents(events) {
       if (app.mode === "tutorial") flashTip("You fell! You'll respawn at the last checkpoint you crossed.");
     } else if (e.type === "lifelost" && e.id === hid) {
       banner(e.lives ? `Saved! ${e.lives} ${e.lives === 1 ? "life" : "lives"} left` : "Last life!", "small");
-    } else if (e.type === "eliminated" && e.id === hid) banner("Eliminated!", "bad");
+    } else if (e.type === "eliminated" && e.id === hid) banner(t("result.eliminated", "Eliminated!"), "bad");
     else if (e.type === "end" && app.mode === "play" && app.world.human && !app.world.human.eliminated) {
       const q = app.world.result.playerQualified;
-      if (app.world.type !== "race" || !q) banner(q ? (app.world.qualify === 1 ? "Winner!" : "Survived!") : "Eliminated!", q ? "" : "bad");
+      if (app.world.type !== "race" || !q) banner(q ? (app.world.qualify === 1 ? t("result.winner", "Winner!") : t("result.survived", "Survived!")) : t("result.eliminated", "Eliminated!"), q ? "" : "bad");
     }
   }
 }
@@ -861,6 +1033,10 @@ function playSounds(events) {
     else if (e.type === "tag" && e.id === fid) sfx.tagGrab();
     else if (e.type === "tag" && e.from === fid) sfx.tagLost();
     else if (e.type === "star" && e.id === fid) sfx.star(e.v);
+    else if (["grab", "shove", "breakfree"].includes(e.type) && me && Math.hypot(e.x - me.x, e.y - me.y) < HEAR) {
+      const fn = { grab: "grab", shove: "shove", breakfree: "breakFree" }[e.type];
+      at(spotOf(e.x, e.y, me), () => sfx[fn]());
+    }
     else if ((e.type === "star" || e.type === "kick" || e.type === "tag") && me && Math.hypot(e.x - me.x, e.y - me.y) < HEAR) {
       at({ ...spotOf(e.x, e.y, me), vol: spotOf(e.x, e.y, me).vol * 0.6 }, () => (e.type === "tag" ? sfx.tagGrab() : sfx[e.type](e.v)));
     } else if (e.id === fid && OWN_SOUNDS.includes(e.type)) {
@@ -1064,27 +1240,52 @@ function flashTip(text) {
   app.tipFlashUntil = performance.now() + 2500;
 }
 
+/**
+ * Single player: sample your run four times a second. The server checks the
+ * trace (game/anticheat.py) before saving a round's records and rewards.
+ */
+function recordTrace(events) {
+  const t = app.trace, w = app.world, me = w?.human;
+  if (!t || !me || w.status !== "running") return;
+  for (const e of events) if (e.type === "respawn" && e.id === me.id) t.respawned = true;
+  if (w.time < t.next || t.rows.length >= 4000) return;
+  t.next = w.time + 0.25;
+  t.rows.push(traceRow(w.time, me, t.respawned));
+  t.respawned = false;
+}
+function traceRow(time, b, respawned) {
+  const r1 = (v) => Math.round(v * 10) / 10;
+  return [Math.round(time * 100) / 100, r1(b.x), r1(b.y), r1(b.z), (b.falling ? 1 : 0) | (respawned ? 2 : 0)];
+}
+
 function showRoundResult() {
   const w = app.world, r = w.result;
   const cfg = app.show.plan[app.show.round];
   const lvl = w.level;
   app.show.results.push({ level: cfg.level, qualified: r.playerQualified, time: r.time, place: r.place });
+  track("round_end", { level: cfg.level, mode: "solo", index: app.show.round, outcome: r.playerQualified ? "qualified" : "eliminated", time: r.time });
+  if (app.trace && w.human) {
+    app.trace.rows.push(traceRow(r.time, w.human, app.trace.respawned));
+    app.show.traces[app.show.round] = app.trace.rows;
+    app.trace = null;
+  }
   app.mode = "result";
   const last = app.show.round === app.show.plan.length - 1;
   const title = $("result-title");
   if (r.playerQualified) {
-    title.textContent = last ? "Crowned!" : "Qualified!";
+    title.textContent = last ? t("result.crowned", "Crowned!") : t("result.qualified", "Qualified!");
     title.className = "stamp good";
   } else {
-    title.textContent = "Eliminated!";
+    title.textContent = t("result.eliminated", "Eliminated!");
     title.className = "stamp bad";
   }
   $("screen-result").className = `screen showbg ${r.playerQualified ? "mood-win" : "mood-lose"}`;
   $("result-detail").textContent = resultDetail(lvl, r, r.playerQualified, last, w.qualify);
   $("result-pb").classList.toggle("hidden", !isNewBest(lvl, r.time, r.playerQualified));
+  $("result-xp").classList.add("hidden");
   saveRound(cfg.level, r);
   resultFanfare(r.playerQualified, last);
-  $("btn-continue").textContent = r.playerQualified && !last ? "Next round (Space)" : "See results (Space)";
+  $("btn-continue").textContent = r.playerQualified && !last ? t("result.next", "Next round (Space)") : t("result.seeResults", "See results (Space)");
   $("btn-continue").classList.remove("hidden");
   $("btn-result-quit").classList.remove("hidden");
   $("result-next").classList.add("hidden");
@@ -1103,14 +1304,23 @@ function isNewBest(lvl, time, qualified) {
 }
 
 /** Keep a round's personal best straight away, even if the show is quit later. */
-async function saveRound(levelId, r) {
+async function saveRound(levelId, r, index = app.show?.round) {
   const show = app.show;
   if (!show?.id) return;
-  try {
-    const res = await api.saveRound(show.id, show.round, r.time, r.playerQualified);
+  const save = async () => {
+    const res = await api.saveRound(show.id, index, {
+      time: r.time, qualified: r.playerQualified, place: r.place ?? null, trace: show.traces[index] || [],
+    });
     app.profile = res.profile;
     show.records.push(...res.records);
-  } catch { /* the show's final results will save it instead */ }
+    if (res.verified === false) show.unverified = true;
+    // Still on this round's result card: show what it earned.
+    if (res.xp && app.screen === "result" && app.show === show && show.round === index) app.progress.showGain($("result-xp"), res.xp);
+    else if (res.xp?.level_up) app.progress.levelUp(res.xp);
+  };
+  // Rounds must reach the server in order: wait for the one before.
+  show.saving = (show.saving || Promise.resolve()).then(save).catch(() => save()).catch(() => { show.saveFailed = true; });
+  return show.saving;
 }
 
 /** "New record" lines on the show summary. */
@@ -1135,7 +1345,7 @@ function resultDetail(lvl, r, qualified, last, qualify) {
       : `You collected ${me?.score ?? 0} stars.`;
   }
   if (lvl.type === "team") {
-    const names = lvl.team_names, me = w.human;
+    const names = teamLabels(lvl), me = w.human;
     const scores = w.teamScore.map((s, t) => `${names[t]} ${w.paint ? `${Math.round((100 * s) / w.paint.length)}%` : s}`).join(", ");
     const team = me && me.team >= 0 ? names[me.team] : "";
     return qualified ? `${team} team made it through (${scores}).` : `${team} team came last (${scores}).`;
@@ -1164,7 +1374,8 @@ async function finishShow() {
   app.onSpace = null;
   let res;
   try {
-    res = await api.submitShow(app.show.id, app.show.results);
+    await app.show.saving;
+    res = await api.submitShow(app.show.id);
   } catch (err) {
     showError(`Could not save results: ${err.message}`);
     backToMenu();
@@ -1172,19 +1383,24 @@ async function finishShow() {
   }
   app.profile = res.profile;
   const reached = app.show.results.length;
+  track("show_end", { mode: "solo", won: res.won, reached, rounds: app.show.plan.length });
+  flush();
   const title = $("show-title");
   if (!res.won) sfx.showOver();
   if (res.won) {
-    title.textContent = "Crown won!";
+    title.textContent = t("show.won", "Crown won!");
     title.className = "good";
     $("show-detail").textContent = "You beat all 11 rivals across every round. Incredible!";
   } else {
-    title.textContent = "Show over";
+    title.textContent = t("show.over", "Show over");
     title.className = "bad";
     const lvl = app.data.levels[app.show.plan[reached - 1].level];
     $("show-detail").textContent = `You were eliminated in round ${reached} (${lvl.name}).`;
   }
-  drawPreview($("show-preview"), app.profile.color, res.won);
+  app.showLook = { color: app.profile.color, crown: res.won, look: app.progress.look(), pose: res.won ? app.profile.equipped?.pose : null };
+  showPodium(podiumOf(app.world, app.show.plan, reached));
+  $("btn-share-win").classList.toggle("hidden", !res.won);
+  app.progress.showGain($("show-xp"), res.xp);
   $("show-score-wrap").classList.remove("hidden");
   $("show-standings").classList.add("hidden");
   $("btn-again").textContent = "Play again";
@@ -1194,7 +1410,11 @@ async function finishShow() {
   const records = [...app.show.records];
   for (const rec of res.records) if (!records.some((r) => r.label === rec.label)) records.push(rec);
   fillRecords(records);
-  if (!records.length) {
+  if (res.verified === false) {
+    const li = document.createElement("li");
+    li.textContent = "This show couldn't be checked by the server (a connection problem or an unusual run), so it doesn't count toward your stats.";
+    list.append(li);
+  } else if (!records.length) {
     const li = document.createElement("li");
     li.textContent = `Best score so far: ${app.profile.personal_best.best_score}`;
     list.append(li);
@@ -1209,7 +1429,7 @@ async function finishShow() {
 
 function startTutorial() {
   const lvl = app.data.levels[app.data.tutorial_level];
-  const human = { id: "you", name: app.profile.name, color: app.profile.color, isHuman: true };
+  const human = { id: "you", name: app.profile.name, color: app.profile.color, isHuman: true, look: app.progress.look() };
   app.world = new World(lvl, app.data.physics, [human], { tutorial: true, countdown: 2 });
   renderer.cinematic?.("play");
   app.tipFlashUntil = 0;
@@ -1291,6 +1511,7 @@ function backToMenu() {
   app.mpMenu = false;
   unlockMouse();
   $("look-hint").classList.add("hidden");
+  $("btn-newshow").classList.add("hidden");
   app.paused = false;
   app.show = null;
   app.onSpace = null;
@@ -1333,12 +1554,28 @@ function onKey(code, e) {
   if (code === "Escape" && performance.now() - (app.lockLostAt || 0) < 400) return;
   if (code === "Escape" || code === "KeyP") {
     if (app.mode === "play" || app.mode === "tutorial") { e.preventDefault(); togglePause(); }
-    else if (["howto", "records", "first", "mp", "settings", "rounds"].includes(app.screen)) showScreen("menu");
+    else if (["howto", "records", "first", "mp", "settings", "rounds", "locker", "challenges"].includes(app.screen)) showScreen("menu");
     else if (code === "Escape" && !app.mp && ["intro", "result"].includes(app.screen)) quitShow();
     else if (code === "Escape" && app.screen === "lobby" && confirm("Leave this room?")) backToMenu();
     return;
   }
   if (e.repeat) return; // a held key never presses buttons on cards
+  // Quick chat (multiplayer): T opens the list, a number sends a line.
+  if (app.mp && code === "KeyT" && (app.mode === "play" || EMOTE_SCREENS.has(app.screen))) { toggleQuickChat(); return; }
+  if (!$("qc-menu").classList.contains("hidden")) {
+    const n = /^Digit(\d)$/.exec(code)?.[1];
+    if (n !== undefined) {
+      const id = Object.keys(QUICK_CHAT)[(Number(n) + 9) % 10];
+      if (id) app.mp?.chat(id);
+      toggleQuickChat(false);
+      return;
+    }
+  }
+  const slot = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 }[code];
+  if (slot !== undefined && app.mode !== "tutorial" && (app.mode === "play" || EMOTE_SCREENS.has(app.screen) || app.screen === "menu")) {
+    sendEmote(app.progress.emoteSlots()[slot]);
+    return;
+  }
   // Mashing jump through the end of a round shouldn't click through the card:
   // a press only counts after a short pause since the previous one.
   let mashing = false;
@@ -1368,7 +1605,11 @@ function on(id, fn) {
 
 /** Leave a single-player show between rounds (round bests are already saved). */
 function quitShow() {
-  if (confirm("Quit this show? Personal best times from finished rounds are kept.")) backToMenu();
+  if (!confirm("Quit this show? Personal best times from finished rounds are kept.")) return;
+  const cfg = app.show?.plan[app.show.round];
+  if (cfg) track("round_quit", { level: cfg.level, mode: "solo", index: app.show.round, stage: app.mode });
+  flush();
+  backToMenu();
 }
 
 on("btn-play", startShowFlow);
@@ -1404,9 +1645,104 @@ function openSettings() {
     $("set-sens-val").textContent = `${Math.round(settings.sensitivity * 100)}%`;
     $("set-invert").checked = settings.invertY;
     $("set-fps").checked = settings.showFps;
+    const langSel = $("set-lang");
+    if (!langSel.childElementCount) {
+      for (const l of LANGS) langSel.append(new Option(l.name, l.code));
+    }
+    langSel.value = currentLang();
+    $("set-motion").checked = reducedMotion();
+    $("set-symbols").checked = !!settings.symbols;
+    $("set-bigtext").checked = !!settings.bigText;
+    drawKeys();
   };
   draw();
   showScreen("settings");
+}
+
+// ---- settings tabs
+for (const b of $("set-tabs").children) {
+  b.addEventListener("click", () => {
+    b.blur();
+    for (const o of $("set-tabs").children) o.classList.toggle("active", o === b);
+    for (const page of document.querySelectorAll(".set-page")) page.classList.toggle("hidden", page.dataset.page !== b.dataset.tab);
+  });
+}
+
+// ---- key bindings
+const ACTION_NAMES = { up: "Forward", down: "Back", left: "Left", right: "Right", jump: "Jump", dive: "Dive", grab: "Grab / shove" };
+let listening = null;   // {action, slot, button} while waiting for a key
+
+function currentKeys() {
+  const out = {};
+  for (const a of ACTIONS) out[a] = [...((settings.keys || DEFAULT_KEYS)[a] || [])];
+  return out;
+}
+
+function drawKeys() {
+  const box = $("set-keys");
+  box.innerHTML = "";
+  const keys = currentKeys();
+  for (const a of ACTIONS) {
+    const label = document.createElement("span");
+    label.textContent = t(`action.${a}`, ACTION_NAMES[a]);
+    box.append(label);
+    for (const slot of [0, 1]) {
+      const b = document.createElement("button");
+      const code = keys[a][slot];
+      b.className = `key-btn${code ? "" : " empty"}`;
+      b.textContent = code ? keyName(code) : t("settings.noKey", "—");
+      b.addEventListener("click", () => {
+        if (listening) listening.button.classList.remove("listening");
+        listening = { action: a, slot, button: b };
+        b.classList.add("listening");
+        b.textContent = t("settings.pressKey", "Press a key…");
+      });
+      box.append(b);
+    }
+  }
+}
+
+// While choosing a key, catch it before anything else sees it.
+window.addEventListener("keydown", (e) => {
+  if (!listening) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  const { action, slot } = listening;
+  listening = null;
+  if (e.code !== "Escape") {
+    const keys = currentKeys();
+    const same = { ShiftRight: "ShiftLeft", ControlRight: "ControlLeft", AltRight: "AltLeft" };
+    const code = e.code === "Backspace" || e.code === "Delete" ? null : same[e.code] || e.code;
+    if (code) for (const a of ACTIONS) keys[a] = keys[a].map((c) => (c === code ? null : c));   // a key does one thing
+    keys[action][slot] = code;
+    for (const a of ACTIONS) keys[a] = keys[a].filter(Boolean);
+    if (!keys[action].length) keys[action] = [...DEFAULT_KEYS[action]];   // never leave an action without a key
+    settings.keys = keys;
+    saveSettings();
+  }
+  drawKeys();
+}, true);
+
+on("btn-keys-reset", () => { settings.keys = null; saveSettings(); drawKeys(); });
+$("set-lang").addEventListener("change", async (e) => {
+  settings.lang = e.target.value;
+  saveSettings();
+  await setLang(settings.lang);
+  applyI18n();
+  refreshMenu();
+  refreshRoundsPicker();
+  drawKeys();
+});
+$("set-motion").addEventListener("change", (e) => { settings.reducedMotion = e.target.checked; saveSettings(); });
+$("set-symbols").addEventListener("change", (e) => { settings.symbols = e.target.checked; saveSettings(); });
+$("set-bigtext").addEventListener("change", (e) => { settings.bigText = e.target.checked; saveSettings(); });
+
+/** "WASD move · SPACE jump ..." from the player's own keys. */
+function keyHint() {
+  const k = currentKeys();
+  const move = ["up", "left", "down", "right"].map((a) => keyName(k[a][0])).join("");
+  return `${move} ${t("hint.move", "move")} \u00b7 ${keyName(k.jump[0])} ${t("hint.jump", "jump")} \u00b7 `
+    + `${keyName(k.dive[0])} ${t("hint.dive", "dive")} \u00b7 ${keyName(k.grab[0])} / ${t("hint.click", "click")} ${t("hint.grab", "grab")}`;
 }
 $("set-volume").addEventListener("input", (e) => {
   settings.volume = e.target.value / 100;
@@ -1426,6 +1762,30 @@ $("set-sens").addEventListener("input", (e) => {
 });
 $("set-invert").addEventListener("change", (e) => { settings.invertY = e.target.checked; saveSettings(); });
 $("set-fps").addEventListener("change", (e) => { settings.showFps = e.target.checked; saveSettings(); });
+
+// ---- moving progress between devices
+function accountNote(text, ok = true) {
+  const out = $("account-out");
+  out.textContent = text;
+  out.classList.toggle("bad", !ok);
+  out.classList.remove("hidden");
+}
+on("btn-code", async () => {
+  try {
+    const { code } = await api.recoveryCode();
+    accountNote(`Your recovery code: ${code} — type it on another device (Settings → Use a code) to carry on there. Getting a new code cancels this one.`);
+  } catch (err) { accountNote(err.message, false); }
+});
+on("btn-restore", () => { $("restore-form").classList.toggle("hidden"); $("restore-code").focus(); });
+$("restore-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    app.profile = await api.restore($("restore-code").value);
+    accountNote(`Welcome back, ${app.profile.name}! Your progress is on this device now.`);
+    $("restore-form").classList.add("hidden");
+    refreshMenu();
+  } catch (err) { accountNote(err.message, false); }
+});
 
 /** A browsable list of every round in the game. */
 function openRounds() {
@@ -1522,27 +1882,31 @@ function openMultiplayer(code = "") {
   if (code) $("mp-name").select();
 }
 
-async function enterRoom(code) {
+const ROOM_BUTTONS = ["btn-mp-join", "btn-mp-create", "btn-mp-quick", "btn-quick"];
+
+/** kind: "create", "join" (with ``code``) or "quick" (Quick Play). */
+async function enterRoom(kind, code = null) {
   if (app.joining) return;
   app.joining = true;
-  const btn = $(code ? "btn-mp-join" : "btn-mp-create");
-  const label = btn.textContent;
-  btn.textContent = code ? "Joining..." : "Creating...";
-  for (const id of ["btn-mp-join", "btn-mp-create"]) $(id).disabled = true;
+  const btn = $({ join: "btn-mp-join", create: "btn-mp-create", quick: app.screen === "mp" ? "btn-mp-quick" : "btn-quick" }[kind]);
+  const label = btn.innerHTML;
+  btn.textContent = { join: "Joining...", create: "Creating...", quick: "Finding a show..." }[kind];
+  for (const id of ROOM_BUTTONS) $(id).disabled = true;
   const mp = new Multiplayer(mpUi);
   try {
     // Join with the typed name straight away; saving it to the profile can finish meanwhile.
-    const name = $("mp-name").value.trim().slice(0, 16);
-    if (name && name !== app.profile.name) saveProfile({ name });
-    await mp.enter(code, { rounds: chosenRounds(), bots: 12 }, name || app.profile.name);
+    const typed = app.screen === "mp" ? $("mp-name").value.trim().slice(0, 16) : "";
+    if (typed && typed !== app.profile.name) saveProfile({ name: typed });
+    await mp.enter(kind, code, { rounds: chosenRounds(), bots: 12 }, typed || app.profile.name);
   } catch (err) {
     mp.leave();
-    showError(code ? `Couldn't join: ${err.message}` : `Couldn't create a room: ${err.message}`);
+    const what = { join: "Couldn't join", create: "Couldn't create a room", quick: "Couldn't find a show" }[kind];
+    showError(`${what}: ${err.message}`);
     return;
   } finally {
     app.joining = false;
-    btn.textContent = label;
-    for (const id of ["btn-mp-join", "btn-mp-create"]) $(id).disabled = false;
+    btn.innerHTML = label;
+    for (const id of ROOM_BUTTONS) $(id).disabled = false;
   }
   hideToast();
   app.mp = mp;
@@ -1553,11 +1917,18 @@ async function enterRoom(code) {
 function joinRoom(code) {
   code = code.replace(/\s+/g, "").toUpperCase();
   if (!/^[A-Z]{4}$/.test(code)) { showError("Room codes are 4 letters."); return; }
-  enterRoom(code);
+  enterRoom("join", code);
 }
 
 const mpUi = {
-  app, input,
+  app, input, api, t, showPodium, podiumOf, track,
+  onKicked(message) {
+    showError(message || "The host removed you from the room.");
+    backToMenu();
+  },
+  feed(who, text) {
+    if (app.mode === "play") addFeed({ ...who, isHuman: true }, `: ${text}`, "chat");
+  },
   get data() { return app.data; },
   renderer: () => renderer,
   startAttract: () => startAttract(true),
@@ -1571,7 +1942,21 @@ const mpUi = {
 };
 
 on("btn-mp", () => openMultiplayer());
-on("btn-mp-create", () => enterRoom(null));
+on("btn-mp-create", () => enterRoom("create"));
+on("btn-share-win", () => shareVictory());
+on("btn-newshow", () => { $("btn-newshow").classList.add("hidden"); backToMenu(); enterRoom("quick"); });
+on("btn-mp-quick", () => enterRoom("quick"));
+on("btn-quick", () => enterRoom("quick"));
+on("btn-invite", async () => {
+  const link = app.mp?.inviteLink();
+  if (!link) return;
+  try {
+    if (navigator.share && touch.touchMode) await navigator.share({ title: "Wobble Rush", text: "Join my Wobble Rush room!", url: link });
+    else { await navigator.clipboard.writeText(link); showInfo("Invite link copied: send it to your friends."); }
+  } catch {
+    prompt("Copy this invite link:", link);   // no clipboard access (http, or blocked)
+  }
+});
 on("btn-mp-join", () => joinRoom($("mp-code").value));
 $("mp-name").addEventListener("keydown", (e) => { if (e.key === "Enter") $("mp-name").blur(); });
 $("mp-code").addEventListener("keydown", (e) => { if (e.key === "Enter") joinRoom($("mp-code").value); });
@@ -1580,5 +1965,10 @@ on("btn-lobby-leave", backToMenu);
 
 // Handy for troubleshooting from the browser console.
 window.wobble = { app, get renderer() { return renderer; } };
+
+// Installable app + faster repeat visits (needs HTTPS, or localhost).
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+  navigator.serviceWorker.register("/sw.js").catch(() => { /* the game works without it */ });
+}
 
 boot();

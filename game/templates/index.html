@@ -6,6 +6,21 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="theme-color" content="#1b0f45">
+  <meta name="description" content="Wobble Rush: a free obstacle-course party game in your browser. Race, survive and grab the crown alone or with up to 20 players. No download.">
+  <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
+  <link rel="icon" type="image/png" sizes="192x192" href="{{ url_for('static', filename='icons/icon-192.png') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/apple-touch-icon.png') }}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Wobble Rush">
+  <meta property="og:title" content="Wobble Rush: run, jump, wobble, win the crown">
+  <meta property="og:description" content="A free obstacle-course party game in your browser. Play alone or with up to 20 friends. No download.">
+  <meta property="og:url" content="{{ request.url_root }}">
+  <meta property="og:image" content="{{ request.url_root.rstrip('/') }}{{ url_for('static', filename='icons/og-image.png') }}">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Wobble Rush">
+  <meta name="twitter:image" content="{{ request.url_root.rstrip('/') }}{{ url_for('static', filename='icons/og-image.png') }}">
   <title>Wobble Rush</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Ccircle cx=%2716%27 cy=%2718%27 r=%2712%27 fill=%27%23ff5fa2%27/%3E%3Ccircle cx=%2712%27 cy=%2716%27 r=%273%27 fill=%27white%27/%3E%3Ccircle cx=%2720%27 cy=%2716%27 r=%273%27 fill=%27white%27/%3E%3C/svg%3E">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
@@ -21,6 +36,7 @@
       <span id="hud-round" class="hud-small"></span>
       <span id="hud-level" class="hud-big"></span>
       <span id="hud-place" class="hud-place hidden"></span>
+      <span id="hud-section" class="hud-section hidden"></span>
     </div>
     <div class="hud-counter">
       <div id="hud-status" class="counter-big"></div>
@@ -28,12 +44,12 @@
     </div>
     <div class="hud-chip hud-right">
       <span id="hud-timer" class="hud-big">0.0</span>
-      <span class="hud-small">Best <b id="hud-pb">--</b></span>
+      <span class="hud-small"><span data-i18n="hud.best">Best</span> <b id="hud-pb">--</b></span>
     </div>
-    <div id="hud-section" class="hud-section hidden"></div>
     <div id="hud-players" class="hud-players" title="Every player: raised = qualified, grey = knocked out, outlined = you"></div>
     <div id="feed" class="feed"></div>
-    <div id="look-hint" class="hidden">Click the game to steer the camera with your mouse</div>
+    <button id="btn-newshow" class="btn small hud-newshow hidden" data-i18n="hud.newShow">Find a new show</button>
+    <div id="look-hint" class="hidden" data-i18n="hud.lookHint">Click the game to steer the camera with your mouse</div>
     <div id="hud-keys">WASD move · Mouse look 360° · Wheel zoom · SPACE jump · SHIFT dive · ESC pause</div>
   </div>
   <div id="fps" class="hidden"></div>
@@ -46,7 +62,7 @@
     <div class="menu-top">
       <div class="logo">
         <h1>Wobble<span>Rush</span></h1>
-        <p>Run. Jump. Wobble. Win the crown.</p>
+        <p data-i18n="menu.tagline">Run. Jump. Wobble. Win the crown.</p>
       </div>
       <div id="menu-stats" class="menu-stats"></div>
     </div>
@@ -56,12 +72,21 @@
           <input id="name-input" maxlength="16" autocomplete="off">
         </label>
         <div id="swatches" class="swatches" aria-label="Choose a colour"></div>
+        <div class="level-row" id="level-row" title="Earn XP in every round to level up and unlock cosmetics">
+          <b id="lvl-num" class="lvl-badge">1</b>
+          <div class="xpbar"><i id="xp-fill"></i></div>
+          <small id="xp-text"></small>
+        </div>
+        <div class="player-actions">
+          <button id="btn-locker" class="btn small">&#128087; <span data-i18n="menu.locker">Locker</span></button>
+          <button id="btn-challenges" class="btn small">&#127919; <span data-i18n="menu.challenges">Challenges</span> <em id="ch-count" class="pill-count hidden"></em></button>
+        </div>
       </div>
-      <button id="btn-tutorial" class="btn side"><i>?</i>Tutorial</button>
-      <button id="btn-howto" class="btn side"><i>i</i>How to play</button>
-      <button id="btn-records" class="btn side"><i>&#9733;</i>Personal bests</button>
-      <button id="btn-rounds" class="btn side"><i>&#9673;</i>Rounds</button>
-      <button id="btn-settings" class="btn side"><i>&#9881;</i>Settings</button>
+      <button id="btn-tutorial" class="btn side"><i>?</i><span data-i18n="menu.tutorial">Tutorial</span></button>
+      <button id="btn-howto" class="btn side"><i>i</i><span data-i18n="menu.howto">How to play</span></button>
+      <button id="btn-records" class="btn side"><i>&#9733;</i><span data-i18n="menu.records">Personal bests</span></button>
+      <button id="btn-rounds" class="btn side"><i>&#9673;</i><span data-i18n="menu.rounds">Rounds</span></button>
+      <button id="btn-settings" class="btn side"><i>&#9881;</i><span data-i18n="menu.settings">Settings</span></button>
     </div>
     <div class="menu-hero">
       <canvas id="preview" width="300" height="300"></canvas>
@@ -69,28 +94,64 @@
     </div>
     <div class="menu-play">
       <div class="show-card">
-        <div class="eyebrow">Next show</div>
-        <div class="show-name">The Wobble Rush Show</div>
+        <div class="eyebrow" data-i18n="menu.nextShow">Next show</div>
+        <div class="show-name" data-i18n="menu.showName">The Wobble Rush Show</div>
         <div id="show-meta" class="show-meta">3 random rounds &middot; 12 players &middot; 1 crown</div>
         <div class="rounds-pick">
-          <span>Rounds</span>
+          <span data-i18n="menu.roundsPick">Rounds</span>
           <div id="rounds-options" class="rounds-options"></div>
         </div>
       </div>
-      <button id="btn-play" class="btn play">PLAY</button>
-      <button id="btn-mp" class="btn mp-btn"><i>&#9679;&#9679;</i>MULTIPLAYER <small>up to 20 friends</small></button>
+      <button id="btn-play" class="btn play" data-i18n="menu.play">PLAY</button>
+      <div class="online-row">
+        <button id="btn-quick" class="btn mp-btn quick-btn"><i>&#9889;</i><span data-i18n="menu.quick">QUICK PLAY</span> <small data-i18n="menu.online">online</small></button>
+        <button id="btn-mp" class="btn mp-btn friends-btn"><i>&#9679;&#9679;</i><span data-i18n="menu.friends">FRIENDS</span> <small data-i18n="menu.roomCode">room code</small></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Locker: cosmetics and emotes -->
+  <section id="screen-locker" class="screen hidden">
+    <div class="card dialog wide locker">
+      <h2 data-i18n="menu.locker">Locker</h2>
+      <div class="locker-body">
+        <div class="locker-preview">
+          <canvas id="locker-preview" width="300" height="300"></canvas>
+          <p id="locker-level" class="muted"></p>
+        </div>
+        <div class="locker-items">
+          <div id="locker-tabs" class="seg locker-tabs"></div>
+          <div id="emote-slots" class="emote-slots hidden"></div>
+          <div id="locker-grid" class="locker-grid"></div>
+          <p id="locker-note" class="muted"></p>
+        </div>
+      </div>
+      <div class="row"><button class="btn primary" data-back data-i18n="common.done">Done</button></div>
+    </div>
+  </section>
+
+  <!-- Challenges -->
+  <section id="screen-challenges" class="screen hidden">
+    <div class="card dialog wide">
+      <h2 data-i18n="menu.challenges">Challenges</h2>
+      <h3><span data-i18n="ch.daily">Daily</span> <small id="ch-daily-reset" class="muted"></small></h3>
+      <ul id="ch-daily" class="challenges"></ul>
+      <h3><span data-i18n="ch.weekly">Weekly</span> <small id="ch-weekly-reset" class="muted"></small></h3>
+      <ul id="ch-weekly" class="challenges"></ul>
+      <p class="muted" data-i18n="ch.note">Progress counts in single player and in multiplayer rooms. Rewards are added automatically.</p>
+      <div class="row"><button class="btn primary" data-back data-i18n="common.done">Done</button></div>
     </div>
   </section>
 
   <!-- First-time prompt -->
   <section id="screen-first" class="screen hidden">
     <div class="card dialog">
-      <h2>First time here?</h2>
+      <h2 data-i18n="first.title">First time here?</h2>
       <p>The tutorial takes about a minute and teaches running, jumping, diving and
          every obstacle you will meet. We recommend it before your first show.</p>
       <div class="row">
-        <button id="btn-first-tutorial" class="btn primary">Start tutorial</button>
-        <button id="btn-first-skip" class="btn">Skip, I'm ready</button>
+        <button id="btn-first-tutorial" class="btn primary" data-i18n="first.start">Start tutorial</button>
+        <button id="btn-first-skip" class="btn" data-i18n="first.skip">Skip, I'm ready</button>
       </div>
     </div>
   </section>
@@ -98,17 +159,19 @@
   <!-- How to play -->
   <section id="screen-howto" class="screen hidden">
     <div class="card dialog wide">
-      <h2>How to play</h2>
+      <h2 data-i18n="menu.howto">How to play</h2>
       <div class="howto-grid">
         <div>
-          <h3>Controls</h3>
+          <h3 data-i18n="howto.controls">Controls</h3>
           <table class="keys">
-            <tr><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows</td><td>Move</td></tr>
-            <tr><td><kbd>Space</kbd></td><td>Jump</td></tr>
-            <tr><td><kbd>Shift</kbd> or <kbd>E</kbd></td><td>Dive (works in mid-air too)</td></tr>
-            <tr><td><kbd>Esc</kbd> or <kbd>P</kbd></td><td>Pause (in multiplayer: menu)</td></tr>
-            <tr><td>Mouse</td><td>Look around (360&deg;), wheel to zoom</td></tr>
-            <tr><td><kbd>F</kbd></td><td>Show / hide FPS counter</td></tr>
+            <tr><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows</td><td data-i18n="howto.move">Move</td></tr>
+            <tr><td><kbd>Space</kbd></td><td data-i18n="howto.jump">Jump (and pull yourself up onto ledges)</td></tr>
+            <tr><td><kbd>Shift</kbd> or <kbd>E</kbd></td><td data-i18n="howto.dive">Dive (works in mid-air too)</td></tr>
+            <tr><td><kbd>Q</kbd> or left click</td><td data-i18n="howto.grab">Hold to grab someone, tap to shove</td></tr>
+            <tr><td><kbd>1</kbd>-<kbd>4</kbd> / <kbd>T</kbd></td><td data-i18n="howto.emotes">Emotes / quick chat (multiplayer)</td></tr>
+            <tr><td><kbd>Esc</kbd> or <kbd>P</kbd></td><td data-i18n="howto.pause">Pause (in multiplayer: menu)</td></tr>
+            <tr><td>Mouse</td><td data-i18n="howto.mouse">Look around (360°), wheel to zoom</td></tr>
+            <tr><td><kbd>F</kbd></td><td data-i18n="howto.fps">Show / hide FPS counter</td></tr>
           </table>
           <p class="muted">On a phone or tablet: hold it sideways, drag your left thumb to move,
              drag on the right side to look, and tap JUMP / DIVE. Gamepads work too: A jumps,
@@ -125,7 +188,7 @@
         <div>
           <h3>Rounds</h3>
           <ul class="rounds">
-            <li><b>Races</b> (13): reach the finish before the spots fill up. Round 1 is always a race.
+            <li><b>Races</b> (15): reach the finish before the spots fill up. Round 1 is always a race.
                 In Tidal Run the sea rises behind you, so don't fall behind.</li>
             <li><b>Survival</b> (Tile Panic, Meteor Meadow, Blizzard Bluff, Pattern Panic, Bounce Blitz):
                 stay on until enough players fall.</li>
@@ -141,26 +204,26 @@
             <li><b>Finals</b>: Spin Arena, Cannon Clash, Pinball Pit and Crackle Pond (last one
                 standing wins), or Crown Summit (the first to grab the crown at the top wins).</li>
           </ul>
-          <h3>Tips</h3>
+          <h3 data-i18n="howto.tips">Tips</h3>
           <ul>
-            <li>Jump just before a spinning bar reaches you.</li>
-            <li>Jump, then dive in mid-air to clear big gaps.</li>
-            <li>Falling in a race sends you back to the last checkpoint.</li>
+            <li data-i18n="howto.tip1">Jump just before a spinning bar reaches you.</li>
+            <li data-i18n="howto.tip2">Jump, then dive in mid-air to clear big gaps.</li>
+            <li data-i18n="howto.tip3">Falling in a race sends you back to the last checkpoint.</li>
           </ul>
         </div>
       </div>
-      <div class="row"><button class="btn primary" data-back>Back</button></div>
+      <div class="row"><button class="btn primary" data-back data-i18n="common.back">Back</button></div>
     </div>
   </section>
 
   <!-- Personal bests -->
   <section id="screen-records" class="screen hidden">
     <div class="card dialog">
-      <h2>Personal bests</h2>
+      <h2 data-i18n="menu.records">Personal bests</h2>
       <table id="records-table" class="records"></table>
       <div class="row">
-        <button class="btn primary" data-back>Back</button>
-        <button id="btn-reset" class="btn danger">Reset progress</button>
+        <button class="btn primary" data-back data-i18n="common.back">Back</button>
+        <button id="btn-reset" class="btn danger" data-i18n="records.reset">Reset progress</button>
       </div>
     </div>
   </section>
@@ -168,33 +231,67 @@
   <!-- Settings -->
   <section id="screen-settings" class="screen hidden">
     <div class="card dialog settings">
-      <h2>Settings</h2>
-      <div class="set-row"><span>Graphics</span><div id="set-graphics" class="seg"></div></div>
-      <div class="set-row" id="set-quality-row"><span>Quality</span><div id="set-quality" class="seg"></div></div>
-      <label class="set-row"><span>Sound effects</span><input id="set-volume" type="range" min="0" max="100" step="5"><b id="set-volume-val"></b></label>
-      <label class="set-row"><span>Music</span><input id="set-music" type="range" min="0" max="100" step="5"><b id="set-music-val"></b></label>
-      <label class="set-row"><span>Mouse sensitivity</span><input id="set-sens" type="range" min="25" max="250" step="5"><b id="set-sens-val"></b></label>
-      <label class="set-row check"><span>Invert mouse up/down</span><input id="set-invert" type="checkbox"></label>
-      <label class="set-row check"><span>Show FPS counter</span><input id="set-fps" type="checkbox"></label>
-      <p class="muted">Changing the graphics mode reloads the game. Everything is saved on this computer.</p>
-      <div class="row"><button class="btn primary" data-back>Done</button></div>
+      <h2 data-i18n="settings.title">Settings</h2>
+      <div id="set-tabs" class="seg set-tabs" role="tablist">
+        <button data-tab="general" class="active" data-i18n="settings.tab.general">General</button>
+        <button data-tab="controls" data-i18n="settings.tab.controls">Controls</button>
+        <button data-tab="access" data-i18n="settings.tab.access">Accessibility</button>
+        <button data-tab="account" data-i18n="settings.tab.account">Account</button>
+      </div>
+      <div class="set-page" data-page="general">
+        <div class="set-row"><span data-i18n="settings.language">Language</span><select id="set-lang" aria-label="Language"></select></div>
+        <div class="set-row"><span data-i18n="settings.graphics">Graphics</span><div id="set-graphics" class="seg"></div></div>
+        <div class="set-row" id="set-quality-row"><span data-i18n="settings.quality">Quality</span><div id="set-quality" class="seg"></div></div>
+        <label class="set-row"><span data-i18n="settings.sfx">Sound effects</span><input id="set-volume" type="range" min="0" max="100" step="5"><b id="set-volume-val"></b></label>
+        <label class="set-row"><span data-i18n="settings.music">Music</span><input id="set-music" type="range" min="0" max="100" step="5"><b id="set-music-val"></b></label>
+        <label class="set-row check"><span data-i18n="settings.fps">Show FPS counter</span><input id="set-fps" type="checkbox"></label>
+        <p class="muted" data-i18n="settings.graphicsNote">Changing the graphics mode reloads the game.</p>
+      </div>
+      <div class="set-page hidden" data-page="controls">
+        <label class="set-row"><span data-i18n="settings.sens">Mouse sensitivity</span><input id="set-sens" type="range" min="25" max="250" step="5"><b id="set-sens-val"></b></label>
+        <label class="set-row check"><span data-i18n="settings.invert">Invert mouse up/down</span><input id="set-invert" type="checkbox"></label>
+        <div id="set-keys" class="set-keys"></div>
+        <p class="muted" data-i18n="settings.keysNote">Click a key, then press the new key (Esc cancels). Each action can have two keys.</p>
+        <div class="row"><button id="btn-keys-reset" class="btn small" data-i18n="settings.keysReset">Reset keys</button></div>
+      </div>
+      <div class="set-page hidden" data-page="access">
+        <label class="set-row check"><span data-i18n="settings.reducedMotion">Reduce motion (no camera shake, flashes or fly-bys)</span><input id="set-motion" type="checkbox"></label>
+        <label class="set-row check"><span data-i18n="settings.symbols">Team symbols (shapes as well as colours)</span><input id="set-symbols" type="checkbox"></label>
+        <label class="set-row check"><span data-i18n="settings.bigText">Larger text</span><input id="set-bigtext" type="checkbox"></label>
+        <p class="muted" data-i18n="settings.accessNote">Reduced motion follows your device's setting until you change it here.</p>
+      </div>
+      <div class="set-page hidden" data-page="account">
+        <div class="set-row account-row"><span data-i18n="settings.progress">Your progress</span>
+          <div class="account-actions">
+            <button id="btn-code" class="btn small" data-i18n="settings.getCode">Get recovery code</button>
+            <button id="btn-restore" class="btn small" data-i18n="settings.useCode">Use a code</button>
+          </div>
+        </div>
+        <p id="account-out" class="account-out hidden"></p>
+        <form id="restore-form" class="restore-form hidden">
+          <input id="restore-code" maxlength="16" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" aria-label="Recovery code">
+          <button class="btn small primary" type="submit" data-i18n="settings.restore">Restore</button>
+        </form>
+        <p class="muted" data-i18n="settings.accountNote">Your progress is saved on the game server. A recovery code carries it to another device.</p>
+      </div>
+      <div class="row"><button class="btn primary" data-back data-i18n="common.done">Done</button></div>
     </div>
   </section>
 
   <!-- Rounds gallery -->
   <section id="screen-rounds" class="screen hidden">
     <div class="card dialog wide rounds-gallery">
-      <h2>The rounds</h2>
+      <h2 data-i18n="rounds.title">The rounds</h2>
       <p class="muted">Every show picks a random mix: a race to open, then races and survival rounds, and one of the finals.</p>
       <div id="rounds-list" class="rounds-list"></div>
-      <div class="row"><button class="btn primary" data-back>Back</button></div>
+      <div class="row"><button class="btn primary" data-back data-i18n="common.back">Back</button></div>
     </div>
   </section>
 
   <!-- Multiplayer: create or join a room -->
   <section id="screen-mp" class="screen hidden">
     <div class="card dialog wide mp-card">
-      <h2>Multiplayer</h2>
+      <h2 data-i18n="mp.title">Multiplayer</h2>
       <p>Play a show against up to 20 people. One person creates a room and shares its
          4-letter code; everyone else types the same code to join.</p>
       <label class="mp-name">Your name
@@ -202,17 +299,22 @@
       </label>
       <div class="mp-grid">
         <div class="mp-box">
-          <h3>Create a room</h3>
-          <p class="muted">You'll be the host: you pick the rounds and start the show.</p>
-          <button id="btn-mp-create" class="btn big primary">Create room</button>
+          <h3 data-i18n="mp.quick">Quick Play</h3>
+          <p class="muted" data-i18n="mp.quickNote">Get matched with other players online. Shows start within about 15 seconds; bots fill any empty spots.</p>
+          <button id="btn-mp-quick" class="btn big primary" data-i18n="mp.find">Find a show</button>
         </div>
         <div class="mp-box">
-          <h3>Join a room</h3>
+          <h3 data-i18n="mp.create">Create a room</h3>
+          <p class="muted" data-i18n="mp.createNote">You'll be the host: you pick the rounds and start the show.</p>
+          <button id="btn-mp-create" class="btn big primary" data-i18n="mp.createBtn">Create room</button>
+        </div>
+        <div class="mp-box">
+          <h3 data-i18n="mp.join">Join a room</h3>
           <input id="mp-code" class="code-input" maxlength="4" placeholder="CODE" autocomplete="off" spellcheck="false" aria-label="Room code">
-          <button id="btn-mp-join" class="btn big primary">Join</button>
+          <button id="btn-mp-join" class="btn big primary" data-i18n="mp.joinBtn">Join</button>
         </div>
       </div>
-      <div class="row"><button class="btn" data-back>Back</button></div>
+      <div class="row"><button class="btn" data-back data-i18n="common.back">Back</button></div>
     </div>
   </section>
 
@@ -221,22 +323,29 @@
     <div class="card dialog wide lobby">
       <div class="lobby-head">
         <div>
-          <div class="eyebrow">Room code</div>
+          <div class="eyebrow" data-i18n="lobby.code">Room code</div>
           <div id="lobby-code" class="room-code">----</div>
         </div>
         <p id="lobby-share" class="lobby-share"></p>
+        <div class="lobby-invite">
+          <button id="btn-invite" class="btn small">&#128279; <span data-i18n="lobby.invite">Copy invite link</span></button>
+        </div>
       </div>
-      <h3>Players <span id="lobby-count" class="muted"></span></h3>
+      <h3><span data-i18n="lobby.players">Players</span> <span id="lobby-count" class="muted"></span></h3>
       <ul id="lobby-players" class="lobby-players"></ul>
       <div class="lobby-settings">
-        <div class="opt-row"><span>Rounds</span><div id="lobby-rounds" class="seg"></div></div>
-        <div class="opt-row"><span>Bots</span><div id="lobby-bots" class="seg"></div></div>
+        <div class="opt-row"><span data-i18n="menu.roundsPick">Rounds</span><div id="lobby-rounds" class="seg"></div></div>
+        <div class="opt-row"><span data-i18n="lobby.bots">Bots</span><div id="lobby-bots" class="seg"></div></div>
         <span id="lobby-settings-note" class="muted"></span>
       </div>
       <p id="lobby-status" class="lobby-status"></p>
+      <div class="lobby-chat">
+        <ul id="chat-log" class="chat-log" aria-live="polite"></ul>
+        <div id="chat-buttons" class="chat-buttons"></div>
+      </div>
       <div class="row">
-        <button id="btn-lobby-start" class="btn big primary">Start show</button>
-        <button id="btn-lobby-leave" class="btn danger">Leave room</button>
+        <button id="btn-lobby-start" class="btn big primary" data-i18n="lobby.start">Start show</button>
+        <button id="btn-lobby-leave" class="btn danger" data-i18n="lobby.leave">Leave room</button>
       </div>
     </div>
   </section>
@@ -253,8 +362,8 @@
       <div id="intro-players" class="players-row"></div>
       <p id="intro-pb" class="intro-pb"></p>
       <div class="row">
-        <button id="btn-ready" class="btn big primary">Ready! (Space)</button>
-        <button id="btn-intro-quit" class="btn small ghost">Quit show</button>
+        <button id="btn-ready" class="btn big primary" data-i18n="intro.ready">Ready! (Space)</button>
+        <button id="btn-intro-quit" class="btn small ghost" data-i18n="common.quitShow">Quit show</button>
       </div>
     </div>
   </section>
@@ -264,11 +373,12 @@
     <div class="stamp-wrap">
       <h2 id="result-title" class="stamp"></h2>
       <p id="result-detail" class="result-detail"></p>
-      <p id="result-pb" class="pb-flash hidden">New personal best!</p>
+      <p id="result-pb" class="pb-flash hidden" data-i18n="result.pb">New personal best!</p>
+      <div id="result-xp" class="xp-gain hidden"></div>
       <p id="result-next" class="result-next hidden"></p>
       <div class="row">
         <button id="btn-continue" class="btn big primary">Continue (Space)</button>
-        <button id="btn-result-quit" class="btn small ghost">Quit show</button>
+        <button id="btn-result-quit" class="btn small ghost" data-i18n="common.quitShow">Quit show</button>
       </div>
     </div>
   </section>
@@ -277,16 +387,19 @@
   <section id="screen-show" class="screen hidden showbg">
     <div class="card dialog">
       <canvas id="show-preview" width="140" height="140"></canvas>
+      <canvas id="show-podium" class="podium hidden" width="480" height="250" aria-label="The podium"></canvas>
       <h2 id="show-title"></h2>
       <p id="show-detail"></p>
       <div id="show-score-wrap" class="score">Score <span id="show-score">0</span>
-        <p class="score-help">Points for every round you qualify in, finishing high, finishing fast and surviving long.</p>
+        <p class="score-help" data-i18n="show.scoreHelp">Points for every round you qualify in, finishing high, finishing fast and surviving long.</p>
       </div>
+      <div id="show-xp" class="xp-gain hidden"></div>
       <ul id="show-records" class="new-records"></ul>
       <ol id="show-standings" class="standings hidden"></ol>
       <div class="row">
         <button id="btn-again" class="btn big primary">Play again</button>
-        <button class="btn" data-back>Main menu</button>
+        <button id="btn-share-win" class="btn hidden" data-i18n="show.share">Share victory card</button>
+        <button class="btn" data-back data-i18n="common.mainMenu">Main menu</button>
       </div>
     </div>
   </section>
@@ -294,14 +407,14 @@
   <!-- Tutorial complete -->
   <section id="screen-tutdone" class="screen hidden">
     <div class="card dialog">
-      <h2>Tutorial complete!</h2>
+      <h2 data-i18n="tut.done">Tutorial complete!</h2>
       <p id="tutdone-detail"></p>
       <ul id="tutdone-skills" class="skills"></ul>
-      <p>You know every move now. Time to go for the crown!</p>
+      <p data-i18n="tut.doneText">You know every move now. Time to go for the crown!</p>
       <div class="row">
-        <button id="btn-tut-play" class="btn big primary">Play a show</button>
-        <button id="btn-tut-again" class="btn">Practice again</button>
-        <button class="btn" data-back>Main menu</button>
+        <button id="btn-tut-play" class="btn big primary" data-i18n="tut.play">Play a show</button>
+        <button id="btn-tut-again" class="btn" data-i18n="tut.again">Practice again</button>
+        <button class="btn" data-back data-i18n="common.mainMenu">Main menu</button>
       </div>
     </div>
   </section>
@@ -311,15 +424,25 @@
     <div class="card dialog">
       <h2 id="pause-title">Paused</h2>
       <div class="row column">
-        <button id="btn-resume" class="btn big primary">Resume</button>
-        <button id="btn-restart-tut" class="btn hidden">Restart tutorial</button>
-        <button id="btn-quit" class="btn danger">Quit to menu</button>
+        <button id="btn-resume" class="btn big primary" data-i18n="pause.resume">Resume</button>
+        <button id="btn-restart-tut" class="btn hidden" data-i18n="pause.restartTut">Restart tutorial</button>
+        <button id="btn-quit" class="btn danger" data-i18n="pause.quit">Quit to menu</button>
       </div>
       <p id="pause-note" class="muted">Quitting a show doesn't save its score.</p>
     </div>
   </section>
 
   <div id="celebrate" aria-hidden="true"></div>
+  <div id="levelup" class="levelup hidden" role="status">
+    <div class="levelup-card">
+      <div class="levelup-burst" data-i18n="levelup.title">LEVEL UP!</div>
+      <div id="levelup-num" class="levelup-num"></div>
+      <ul id="levelup-unlocks" class="levelup-unlocks"></ul>
+      <button id="btn-levelup" class="btn primary small" data-i18n="levelup.ok">Nice!</button>
+    </div>
+  </div>
+  <div id="emote-bar" class="emote-bar hidden" aria-label="Emotes"></div>
+  <div id="qc-menu" class="qc-menu hidden" aria-label="Quick chat"></div>
   <div id="wipe"></div>
   <div id="error" class="hidden"></div>
 </div>

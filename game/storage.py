@@ -1,4 +1,8 @@
-"""Local save file: player profile, stats and personal bests (JSON on disk)."""
+"""Player profile shape and the old JSON save files.
+
+Profiles now live in the database (game/db.py). The JSON helpers here read the
+save files older versions wrote, so they can be imported once.
+"""
 from __future__ import annotations
 
 import copy
@@ -18,7 +22,17 @@ DEFAULT_PROFILE = {
         "furthest_round": 0,
         "levels": {},  # level id -> {"best_time": seconds}
     },
+    # Progression (game/progression.py): XP, won cosmetics, what you wear.
+    "progress": {"xp": 0},
+    "inventory": [],
+    "equipped": {"hat": None, "pattern": None, "tip": None, "accessory": None, "pose": "wave_pose"},
+    "emotes": ["wave", "cheer", "laugh", None],
+    "challenges": {},
+    "first_win_day": None,
 }
+# Kept by "Reset progress" (which clears stats and personal bests only).
+KEEP_ON_RESET = ("name", "color", "tutorial_done", "progress", "inventory", "equipped", "emotes",
+                 "challenges", "first_win_day")
 
 
 def _merge(defaults: dict, data: dict) -> dict:
@@ -30,6 +44,11 @@ def _merge(defaults: dict, data: dict) -> dict:
         else:
             out[key] = value
     return out
+
+
+def merge_defaults(data: dict) -> dict:
+    """A full profile: ``data`` with any missing keys filled in from the defaults."""
+    return _merge(DEFAULT_PROFILE, data if isinstance(data, dict) else {})
 
 
 def load(path: str) -> dict:
@@ -58,9 +77,9 @@ def save(path: str, profile: dict) -> None:
 
 
 def reset_progress(profile: dict) -> dict:
-    """Clear stats and personal bests but keep name, colour and tutorial flag."""
+    """Clear stats and personal bests; keep who you are (name, colour, level, cosmetics)."""
     fresh = copy.deepcopy(DEFAULT_PROFILE)
-    fresh["name"] = profile.get("name", fresh["name"])
-    fresh["color"] = profile.get("color", fresh["color"])
-    fresh["tutorial_done"] = profile.get("tutorial_done", False)
+    for key in KEEP_ON_RESET:
+        if key in profile:
+            fresh[key] = copy.deepcopy(profile[key])
     return fresh

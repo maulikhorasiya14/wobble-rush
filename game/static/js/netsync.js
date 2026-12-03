@@ -45,19 +45,20 @@ const PREVIOUS = {
 };
 
 const BODY_NUM = ["x", "y", "z", "vx", "vy", "vz", "fx", "fy", "stun", "walk", "squash", "hitT", "fallT", "lives", "finishTime",
-  "score", "team", "immune"];
-const BODY_FLAG = ["diving", "falling", "finished", "eliminated", "hidden", "sliding", "crown", "onGround", "onIce", "ballistic", "tail"];
-const BLEND = new Set(["x", "y", "z", "walk", "fx", "fy", "fallT"]);
+  "score", "team", "immune", "hb", "gz"];   // hb: 1 + index of whoever holds this body (0: nobody)
+const BODY_FLAG = ["diving", "falling", "finished", "eliminated", "hidden", "sliding", "crown", "onGround", "onIce", "ballistic", "tail",
+  "grabKey", "grabbing"];
+const BLEND = new Set(["x", "y", "z", "gz", "walk", "fx", "fy", "fallT"]);
 const TILE_STATE = { solid: 0, crack: 1, gone: 2 };
 const TILE_NAME = ["solid", "crack", "gone"];
 
 /** Effects your own browser makes for your own character (so the host's copy is skipped). */
-export const LOCAL_EVENTS = new Set(["jump", "dive", "land", "hit", "pad", "fall", "respawn", "lifelost", "checkpoint", "bump", "eliminated"]);
+export const LOCAL_EVENTS = new Set(["jump", "dive", "land", "hit", "pad", "fall", "respawn", "lifelost", "checkpoint", "bump", "eliminated", "struggle"]);
 /** Effects a browser reports for its character, for everyone else to see. */
-export const SHARED_EVENTS = new Set(["jump", "dive", "land", "hit", "pad", "fall", "respawn", "bump"]);
+export const SHARED_EVENTS = new Set(["jump", "dive", "land", "hit", "pad", "fall", "respawn", "bump", "struggle"]);
 /** Body fields a browser is in charge of for its own character. */
 export const OWN_FIELDS = ["x", "y", "z", "vx", "vy", "vz", "fx", "fy", "stun", "walk", "squash", "hitT", "fallT", "lives",
-  "diving", "falling", "sliding", "onGround", "onIce", "ballistic"];
+  "diving", "falling", "sliding", "onGround", "onIce", "ballistic", "grabKey", "gz"];
 
 const r1 = (v) => Math.round(v * 10) / 10;
 const r3 = (v) => Math.round(v * 1000) / 1000;
@@ -87,7 +88,7 @@ export function decodeBody(row) {
 }
 
 /** Everything a watching browser needs to draw this moment of the round. */
-export function makeSnapshot(world, index, events) {
+export function makeSnapshot(world, index, events, now = performance.now() / 1000) {
   const o = {};
   for (const [key, fields] of Object.entries(DYNAMIC)) {
     if (world[key].length) o[key] = world[key].map((it) => fields.map((f) => pack(it[f])));
@@ -99,7 +100,7 @@ export function makeSnapshot(world, index, events) {
     });
   }
   return {
-    t: "snap", i: index, wt: r3(performance.now() / 1000), s: world.status, cd: r3(world.countdown), tm: r3(world.time), ck: r3(world.clock),
+    t: "snap", i: index, wt: r3(now), s: world.status, cd: r3(world.countdown), tm: r3(world.time), ck: r3(world.clock),
     ar: r1(world.arenaR), q: world.qualify,
     b: world.bodies.map(encodeBody),
     o,
@@ -251,6 +252,10 @@ export class Mirror {
         if (host.crown) b.crown = true;
         // Scores, tails and teams are decided by the host.
         b.score = host.score; b.tail = host.tail; b.team = host.team; b.immune = host.immune;
+        // Grabs are decided by the host too.
+        b.hb = host.hb;
+        b.heldBy = host.hb ? w.bodies[host.hb - 1]?.id ?? null : null;
+        b.grabbing = host.grabbing;
         if (host.finished && !b.finished) { b.finished = true; b.finishTime = host.finishTime; }
         if (host.eliminated && host.hidden && !b.eliminated) { b.eliminated = true; b.hidden = true; }
         return;

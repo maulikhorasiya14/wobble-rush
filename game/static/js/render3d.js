@@ -6,6 +6,8 @@
 import * as THREE from "../vendor/three/three.module.min.js";
 import { drawProgressBar, setViewAspect, VIEW_W, VIEW_H } from "./render.js";
 import { buildScenery, envOf } from "./scenery.js";
+import { elevatorHeight } from "./world.js";
+import { dressCharacter, poseCharacter, showEmote, updateCosmetics, updateEmote } from "./cosmetics3d.js";
 
 const S = 1 / 20;          // world pixels -> scene units
 const TAU = Math.PI * 2;
@@ -195,6 +197,24 @@ function seaTexture(color) {
   });
 }
 
+const TEAM_SYMBOLS = ["\u25CF", "\u25B2", "\u25A0", "\u25C6"];
+const flagTextures = new Map();
+function teamFlagTexture(color, team) {
+  const key = `${color}${team}`;
+  if (!flagTextures.has(key)) {
+    flagTextures.set(key, canvasTexture(64, 40, (g, w, h) => {
+      g.fillStyle = color;
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = "#ffffff";
+      g.font = "bold 30px sans-serif";
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText(TEAM_SYMBOLS[team % 4], w / 2, h / 2 + 1);
+    }, { repeat: false }));
+  }
+  return flagTextures.get(key);
+}
+
 function nameTexture(name) {
   return canvasTexture(256, 96, (g, w, h) => {
     g.font = "600 40px Fredoka, 'Trebuchet MS', sans-serif";
@@ -251,6 +271,37 @@ function slabGeometry(x, y, w, h, depth, radius = 0.7, bevel = 0.22) {
   g.computeBoundingBox();
   g.translate(0, -g.boundingBox.max.y, 0);
   return g;
+}
+
+/** A ramp: a sloped block from height z0 (start side, large y) up/down to z1. */
+function rampMesh(r, topMat, sideMat) {
+  const x0 = r.x * S, x1 = (r.x + r.w) * S, zNear = (r.y + r.h) * S, zFar = r.y * S;
+  const h0 = r.z0 * S, h1 = r.z1 * S, base = -1.6;
+  const P = [
+    [x0, h0, zNear], [x1, h0, zNear], [x1, h1, zFar], [x0, h1, zFar],          // top
+    [x0, base, zNear], [x1, base, zNear], [x1, base, zFar], [x0, base, zFar],  // bottom
+  ];
+  // Each face's corners counter-clockwise seen from outside; material 0 = top, 1 = sides.
+  const faces = [
+    [[0, 1, 2, 3], 0],
+    [[4, 0, 3, 7], 1], [[1, 5, 6, 2], 1], [[4, 5, 1, 0], 1], [[3, 2, 6, 7], 1], [[7, 6, 5, 4], 1],
+  ];
+  const pos = [], uv = [];
+  const g = new THREE.BufferGeometry();
+  for (const [quad, mat] of faces) {
+    const start = pos.length / 3;
+    const [a, b, c, d] = quad.map((i) => P[i]);
+    for (const v of [a, c, b, a, d, c]) { pos.push(...v); uv.push(v[0], -v[2]); }
+    g.addGroup(start, 6, mat);
+  }
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  g.computeVertexNormals();
+  const two = (mat) => { const c = mat.clone(); c.side = THREE.DoubleSide; return c; };
+  const m = new THREE.Mesh(g, [two(topMat), two(sideMat)]);
+  m.receiveShadow = true;
+  m.castShadow = true;
+  return m;
 }
 
 function starShape(r = 0.16) {
@@ -323,8 +374,8 @@ function colorMaterials(A, hex) {
   return mats;
 }
 
-/** Build one original "gumdrop" character. */
-function buildCharacter(A, color, name, withTag) {
+/** Build one original "gumdrop" character, wearing ``look`` (see cosmetics3d.js). */
+function buildCharacter(A, color, name, withTag, look = null) {
   const m = colorMaterials(A, color);
   const root = new THREE.Group();
   const tumble = new THREE.Group();
@@ -433,8 +484,8 @@ function buildCharacter(A, color, name, withTag) {
   shadow.rotation.x = -Math.PI / 2;
   shadow.renderOrder = 1;
 
-  return {
-    root, tumble, pivot, eyes, antenna, arms, feet, crown, stars, tag, shadow,
+  const c = {
+    root, tumble, pivot, eyes, antenna, arms, feet, crown, stars, tag, shadow, body, tip,
     anim: {
       yaw: 0, phase: Math.random() * TAU, stride: 0, jelly: 0, jellyV: 0,
       q: new THREE.Quaternion(), spin: new THREE.Vector3(), ragdoll: 0,
@@ -442,6 +493,8 @@ function buildCharacter(A, color, name, withTag) {
       wasGround: true, splashed: false, wasHidden: false, dustT: 0, flail: 0,
     },
   };
+  dressCharacter(c, look, color);
+  return c;
 }
 
 /** Pose a character from its simulation body. */
@@ -482,6 +535,8 @@ function animateCharacter(c, b, x, y, z, dt, clock, P) {
   }
   sy *= 1 + a.jelly * 0.35;
   sxz *= 1 - a.jelly * 0.18;
+  // Held by someone: wriggle.
+  if (b.hb || b.heldBy) { sxz *= 1 + Math.sin(clock * 30) * 0.05; sy *= 1 - Math.sin(clock * 30) * 0.04; }
   const breathe = 1 + Math.sin(clock * 2.4 + a.phase) * 0.015 * (1 - a.stride);
   c.pivot.scale.set(sxz, sy * breathe, sxz);
   c.pivot.position.y = ground ? Math.abs(Math.sin(a.phase)) * 0.14 * a.stride : 0;
@@ -506,7 +561,11 @@ function animateCharacter(c, b, x, y, z, dt, clock, P) {
   // Arms
   const [al, ar] = c.arms;
   const tumbling = a.ragdoll > 0 || b.falling || (b.stun > 0 && !b.sliding);
-  if (b.diving || b.sliding) {
+  if (b.grabbing && !tumbling) {
+    // Reaching out and holding on.
+    al.rotation.set(-1.45, 0, -0.15);
+    ar.rotation.set(-1.45, 0, 0.15);
+  } else if (b.diving || b.sliding) {
     al.rotation.set(2.9, 0, -0.25);
     ar.rotation.set(2.9, 0, 0.25);
   } else if (tumbling || (!ground && b.vz < -150)) {
@@ -567,8 +626,9 @@ function animateCharacter(c, b, x, y, z, dt, clock, P) {
   const sh = c.shadow;
   sh.visible = !b.falling && R.visible;
   if (sh.visible) {
-    const h = clamp(z / 160, 0, 1);
-    sh.position.set(x * S, 0.03, y * S);
+    const gz = b.gz || 0;
+    const h = clamp((z - gz) / 160, 0, 1);
+    sh.position.set(x * S, gz * S + 0.03, y * S);
     const sc = 1 - h * 0.45;
     sh.scale.set(sc, sc, sc);
   }
@@ -790,12 +850,14 @@ export class Renderer3D {
 
   /** Camera style: "menu" (cinematic follow), "intro" (course fly-over) or "play". */
   cinematic(mode) {
-    this.mode = mode;
+    // Reduced motion: no sweeping fly-over behind the round's intro card.
+    this.mode = mode === "intro" && this.reduced ? "play" : mode;
     this.modeT = 0;
     this.camYaw = 0;
     this._facedFor = null;
     this.camPitch = 0.42;
     this.blend = 0;
+    this.blendStart = performance.now();
     this.blendFromPos.copy(this.camPos);
     this.blendFromLook.copy(this.camLook);
     this.orbitTarget = null;
@@ -922,6 +984,14 @@ export class Renderer3D {
     this.sliders = world.sliders.map((s) => this._buildSlider(s));
     this.bumpers = world.bumpers.map((b) => this._buildBumper(b));
     this.zoneViews = world.zones.map((z) => this._buildZone(z));
+    this._buildSwitches(world, th);
+    this.elevatorViews = (world.level.elevators || []).map((e) => {
+      const m = new THREE.Mesh(slabGeometry(e.x, e.y, e.w, e.h, 1.2),
+        [new THREE.MeshStandardMaterial({ color: 0xffd23f, roughness: 0.4 }), new THREE.MeshStandardMaterial({ color: 0x8a6cc9 })]);
+      m.castShadow = m.receiveShadow = true;
+      this.scene.add(this._own(m));
+      return { e, m };
+    });
     this.padViews = world.pads.map((p) => this._buildPad(p));
     this.pendViews = world.pendulums.map((p) => this._buildPendulum(p));
     this.moverViews = world.movers.map((m) => this._buildMover(m, th));
@@ -939,7 +1009,7 @@ export class Renderer3D {
 
     this.chars = new Map();
     for (const b of world.bodies) {
-      const c = buildCharacter(this.A, b.color, b.name, b.isHuman);
+      const c = buildCharacter(this.A, b.color, b.name, b.isHuman, b.look);
       c.anim.yaw = Math.atan2(-b.fx, -b.fy);
       scene.add(c.root, c.shadow);
       this.chars.set(b.id, c);
@@ -1026,12 +1096,17 @@ export class Renderer3D {
     const top = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.42 });
     const side = new THREE.MeshStandardMaterial({ color: th.side, roughness: 0.55 });
     for (const f of floors) {
-      const g = slabGeometry(f.x, f.y, f.w, f.h, 1.6);
+      if (f.glass) continue;   // glass floors are drawn by _buildSwitches (they fade in as you near them)
+      // A raised floor is a block standing on the ground (or rising from the void).
+      const z = (f.z || 0) * S;
+      const g = slabGeometry(f.x, f.y, f.w, f.h, 1.6 + z);
       const m = new THREE.Mesh(g, [top, side]);
+      m.position.y = z;
       m.receiveShadow = true;
       m.castShadow = true;
       this.static.add(this._own(m));
     }
+    for (const r of world.level.ramps || []) this.static.add(this._own(rampMesh(r, top, side)));
   }
 
   _buildTiles(world, th) {
@@ -1185,6 +1260,11 @@ export class Renderer3D {
       const end = new THREE.Mesh(capGeo, barMat);
       end.castShadow = true;
       pivot.add(bar, end);
+      if (s.tall) {   // a turnstile: tall paddles you can't jump, only time
+        pivot.position.y = 1.25;
+        bar.scale.y = end.scale.y = 7;
+        end.scale.x = end.scale.z = 1;
+      }
       rotor.add(pivot);
       arms.push({ pivot, bar, end });
     }
@@ -1289,10 +1369,157 @@ export class Renderer3D {
         const t = (i + 0.5) / count;
         const fx = along ? (ux > 0 ? z.x - 30 : z.x + z.w + 30) : z.x + z.w * t;
         const fy = along ? z.y + z.h * t : (uy > 0 ? z.y - 30 : z.y + z.h + 30);
-        view.fans.push(this._buildFan(fx, fy, Math.atan2(-ux, -uy)));
+        if (z.jet) view.fans.push(this._buildNozzle(fx, fy, Math.atan2(-ux, -uy)));
+        else view.fans.push(this._buildFan(fx, fy, Math.atan2(-ux, -uy)));
       }
+    } else if (z.type === "mud" || z.type === "boost" || z.type === "lowgrav") {
+      const look = {
+        mud: { color: 0x7a4b2a, opacity: 0.92, rough: 1 },
+        boost: { color: 0xffd23f, opacity: 0.95, rough: 0.4 },
+        lowgrav: { color: 0xb47cff, opacity: 0.28, rough: 0.2 },
+      }[z.type];
+      const mat = new THREE.MeshStandardMaterial({ color: look.color, roughness: look.rough, transparent: look.opacity < 1, opacity: look.opacity,
+        emissive: z.type === "lowgrav" ? 0x7a3cff : 0x000000, emissiveIntensity: 0.6, depthWrite: z.type !== "lowgrav" });
+      if (z.type === "boost") {
+        mat.map = arrowTexture(z.fx || 0, z.fy || -1, "#ffb300", "#ffffff");
+        mat.map.repeat.set((z.w * S) / 2, (z.h * S) / 2);
+        view.tex = mat.map;
+        const len = Math.hypot(z.fx || 0, z.fy || -1);
+        view.uv = [(z.fx || 0) / len, -(z.fy || -1) / len];
+      }
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set((z.x + z.w / 2) * S, z.type === "lowgrav" ? 0.05 : 0.035, (z.y + z.h / 2) * S);
+      m.receiveShadow = true;
+      this.scene.add(this._own(m));
+      if (z.type === "lowgrav") {   // a glowing column of air
+        const col = new THREE.Mesh(new THREE.BoxGeometry(z.w * S, 6, z.h * S),
+          new THREE.MeshBasicMaterial({ color: 0xc9a6ff, transparent: true, opacity: 0.07, depthWrite: false }));
+        col.position.set((z.x + z.w / 2) * S, 3, (z.y + z.h / 2) * S);
+        this.scene.add(this._own(col));
+      }
+    } else if (z.type === "geyser") {
+      // A row of vents along the strip, each with its own water column.
+      const r = (Math.min(z.w, z.h) / 2) * S;
+      const n = Math.max(1, Math.round(Math.max(z.w, z.h) / (Math.min(z.w, z.h) * 1.4)));
+      const across = z.w >= z.h;
+      const ventMat = new THREE.MeshStandardMaterial({ color: 0x2b6f9e, roughness: 0.6 });
+      const waterMat = new THREE.MeshStandardMaterial({ color: 0x8fe3ff, transparent: true, opacity: 0.7, emissive: 0x3cb8ff, emissiveIntensity: 0.4, side: THREE.DoubleSide });
+      const waterGeo = new THREE.CylinderGeometry(r * 0.7, r * 0.9, 1, 16, 1, true);
+      waterGeo.translate(0, 0.5, 0);
+      view.waters = [];
+      for (let i = 0; i < n; i++) {
+        const t = (i + 0.5) / n;
+        const g = new THREE.Group();
+        g.position.set((across ? z.x + z.w * t : z.x + z.w / 2) * S, 0, (across ? z.y + z.h / 2 : z.y + z.h * t) * S);
+        const vent = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.1, 0.12, 20), ventMat);
+        vent.position.y = 0.06;
+        const water = new THREE.Mesh(waterGeo, waterMat);
+        g.add(vent, water);
+        this.scene.add(this._own(g));
+        view.waters.push(water);
+      }
+    } else if (z.type === "stomper") {
+      // A heavy block on two rails that slams down onto the strip.
+      const g = new THREE.Group();
+      const block = new THREE.Mesh(new THREE.BoxGeometry(z.w * S * 0.96, 1.4, z.h * S * 0.96),
+        new THREE.MeshStandardMaterial({ color: 0xff8c42, metalness: 0.3, roughness: 0.45 }));
+      block.castShadow = true;
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(z.w * S * 0.97, 0.25, z.h * S * 0.97),
+        new THREE.MeshStandardMaterial({ map: stripeTexture("#ffd23f", "#2a2440") }));
+      stripe.position.y = 0.6;   // hazard stripes on top, where the camera sees them
+      block.add(stripe);
+      g.add(block);
+      g.position.set((z.x + z.w / 2) * S, 0, (z.y + z.h / 2) * S);
+      const shadow = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, depthWrite: false }));
+      shadow.position.set((z.x + z.w / 2) * S, 0.04, (z.y + z.h / 2) * S);
+      this.scene.add(this._own(g), this._own(shadow));
+      view.block = block;
+      view.shadow = shadow;
+    } else if (z.type === "laser") {
+      // A beam between two posts: dim and flickering just before it fires, bright red while on.
+      const g = new THREE.Group();
+      const across = z.w >= z.h;
+      const len = (across ? z.w : z.h) * S;
+      g.position.set((z.x + z.w / 2) * S, 0, (z.y + z.h / 2) * S);
+      if (!across) g.rotation.y = Math.PI / 2;
+      const postMat = new THREE.MeshStandardMaterial({ color: 0x2a2440, metalness: 0.6, roughness: 0.3 });
+      for (const sx of [-1, 1]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 2.4, 10), postMat);
+        post.position.set(sx * len / 2, 1.2, 0);
+        g.add(post);
+      }
+      const beamMat = new THREE.MeshBasicMaterial({ color: 0xff2a5a, transparent: true, opacity: 0.9 });
+      for (const h of [0.45, 1.05, 1.65]) {
+        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, len, 6), beamMat);
+        beam.rotation.z = Math.PI / 2;
+        beam.position.y = h;
+        g.add(beam);
+      }
+      this.scene.add(this._own(g));
+      view.beamMat = beamMat;
     }
     return view;
+  }
+
+  /** Switch plates, the bridges they extend, and glass floors that show up as you get near. */
+  _buildSwitches(world, th) {
+    this.switchViews = world.switches.map((s) => {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(Math.min(s.w, s.h) / 2 * S, Math.min(s.w, s.h) / 2 * S * 1.1, 0.25, 24),
+        new THREE.MeshStandardMaterial({ color: 0xff5f5f, emissive: 0xff2a2a, emissiveIntensity: 0.3 }));
+      m.position.set((s.x + s.w / 2) * S, 0.12, (s.y + s.h / 2) * S);
+      this.scene.add(this._own(m));
+      return { s, m };
+    });
+    this.bridgeViews = world.bridges.map((b) => {
+      const mat = new THREE.MeshStandardMaterial({ color: 0x40d9ff, emissive: 0x1aa6c4, emissiveIntensity: 0.4, transparent: true, opacity: 0.9 });
+      const m = new THREE.Mesh(slabGeometry(b.x, b.y, b.w, b.h, 0.6), mat);
+      this.scene.add(this._own(m));
+      return { b, m, mat };
+    });
+    const glassMat = () => new THREE.MeshPhysicalMaterial({ color: 0xdff6ff, transparent: true, opacity: 0.05, roughness: 0.05, clearcoat: 1, depthWrite: false });
+    this.glassViews = (world.level.floors || []).filter((f) => f.glass).map((f) => {
+      const mat = glassMat();
+      const m = new THREE.Mesh(slabGeometry(f.x, f.y, f.w, f.h, 0.4), mat);
+      this.scene.add(this._own(m));
+      return { f, m, mat };
+    });
+  }
+
+  _syncSwitches(world, dt) {
+    for (const v of this.switchViews || []) {
+      v.m.position.y = v.s.pressed ? 0.04 : 0.12;
+      v.m.material.color.setHex(v.s.until > world.time ? 0x3ddc97 : 0xff5f5f);
+    }
+    for (const v of this.bridgeViews || []) {
+      const flick = v.b.warn > 0 ? (Math.sin(world.clock * 30) > 0 ? 0.35 : 0.9) : 0.9;
+      v.m.visible = v.b.on;
+      v.mat.opacity = flick;
+      v.m.position.y = lerp(v.m.position.y, v.b.on ? 0 : -1.2, damp(10, dt));
+    }
+    const me = this._followBody;
+    for (const v of this.glassViews || []) {
+      // Glass shows up within a few steps of anyone, a little sooner around the camera's player.
+      let near = Infinity;
+      for (const b of world.bodies) {
+        if (b.hidden || b.eliminated) continue;
+        const dx = Math.max(v.f.x - b.x, 0, b.x - (v.f.x + v.f.w)), dy = Math.max(v.f.y - b.y, 0, b.y - (v.f.y + v.f.h));
+        near = Math.min(near, Math.hypot(dx, dy) * (b === me ? 0.7 : 1));
+      }
+      v.mat.opacity = lerp(v.mat.opacity, near < 90 ? 0.75 : 0.04, damp(6, dt));
+    }
+  }
+
+  /** A water-jet nozzle (wind zones with ``jet``): sprays across the path when on. */
+  _buildNozzle(x, y, yaw) {
+    const g = new THREE.Group();
+    g.position.set(x * S, 0, y * S);
+    g.rotation.y = yaw;
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 1.2, 12), new THREE.MeshStandardMaterial({ color: 0x2b6f9e, metalness: 0.4 }));
+    body.rotation.x = Math.PI / 2;
+    body.position.y = 0.7;
+    g.add(body);
+    this.scene.add(this._own(g));
+    return { g, blades: new THREE.Group() };
   }
 
   _buildFan(x, y, yaw) {
@@ -1691,7 +1918,8 @@ export class Renderer3D {
       ring.rotation.x = -Math.PI / 2;
       ring.position.y = 0.08;
       // A little team flag on the head.
-      const flag = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.32, 0.04), new THREE.MeshStandardMaterial({ color: col }));
+      // The flag carries the team's shape too (colour-blind friendly).
+      const flag = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.32, 0.04), new THREE.MeshStandardMaterial({ map: teamFlagTexture(world.level.team_colors[b.team], b.team) }));
       flag.position.set(0.25, BODY_H + 0.55, 0);
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.7, 6), new THREE.MeshStandardMaterial({ color: 0xffffff }));
       pole.position.set(0, BODY_H + 0.4, 0);
@@ -2005,7 +2233,28 @@ export class Renderer3D {
         });
       }
     }
+    this._syncSwitches(world, dt);
     for (const v of this.zoneViews) {
+      if (v.z.type === "stomper") {
+        const down = v.z.active ? 0.75 : v.z.soon ? 3.2 : 4.2;   // hovers high, jolts before it drops
+        v.block.position.y = lerp(v.block.position.y || 4.2, down, damp(v.z.active ? 30 : 5, dt));
+        v.shadow.material.opacity = v.z.active ? 0.45 : v.z.soon ? 0.35 : 0.12;
+        continue;
+      }
+      if (v.z.type === "laser") {
+        v.beamMat.opacity = v.z.active ? 0.95 : v.z.soon ? (Math.sin(world.clock * 40) > 0 ? 0.5 : 0.1) : 0.08;
+        continue;
+      }
+      if (v.z.type === "geyser") {
+        const target = v.z.active ? (v.z.power ?? 560) / 90 : v.z.soon ? 0.6 : 0.05;
+        for (const w of v.waters) w.scale.y = lerp(w.scale.y, target * (0.85 + 0.15 * Math.sin(world.clock * 9 + w.id)), damp(v.z.active ? 14 : 4, dt));
+        continue;
+      }
+      if (v.z.type === "boost") {
+        v.tex.offset.x -= v.uv[0] * 1.8 * dt;
+        v.tex.offset.y -= v.uv[1] * 1.8 * dt;
+        continue;
+      }
       if (v.z.type === "gust") {
         const on = v.z.active;
         v.mesh.material.opacity = lerp(v.mesh.material.opacity, on ? 0.32 : 0.08, damp(5, dt));
@@ -2029,15 +2278,18 @@ export class Renderer3D {
         v.tex.offset.x -= v.uv[0] * 1.5 * dt;
         v.tex.offset.y -= v.uv[1] * 1.5 * dt;
         for (const f of v.fans) f.blades.rotation.z += (on ? 18 : 1.5) * dt;
-        if (on && Math.random() < dt * 14) {
+        if (on && Math.random() < dt * (v.z.jet ? 60 : 14)) {
           const z = v.z;
           this.particles.emit({
-            x: (z.x + Math.random() * z.w) * S, y: 0.4 + Math.random() * 2.5, z: (z.y + Math.random() * z.h) * S,
-            vx: z.fx * S * 4, vz: z.fy * S * 4, vy: 0, life: 0.7, size: 0.09, color: 0xffffff, drag: 0,
+            x: (z.x + Math.random() * z.w) * S, y: (v.z.jet ? 0.3 + Math.random() * 1.2 : 0.4 + Math.random() * 2.5), z: (z.y + Math.random() * z.h) * S,
+            vx: z.fx * S * 4, vz: z.fy * S * 4, vy: v.z.jet ? 1.5 : 0, life: 0.7, size: v.z.jet ? 0.16 : 0.09,
+            color: v.z.jet ? 0x8fe3ff : 0xffffff, drag: 0,
           });
         }
       }
     }
+    // Elevators: blocks that rise and fall on the round clock.
+    for (const v of this.elevatorViews || []) v.m.position.y = elevatorHeight(v.e, world.time) * S;
     world.pads.forEach((p, i) => {
       const v = this.padViews[i];
       v.top.scale.y = 1 + p.pulse * 2.5;
@@ -2089,12 +2341,17 @@ export class Renderer3D {
       const hidden = b.hidden || b.eliminated;
       if (hidden && !c.anim.wasHidden && b.hidden) this.particles.confetti(c.root.position, 14);
       c.anim.wasHidden = hidden;
-      const x = lerp(b.px ?? b.x, b.x, alpha), y = lerp(b.py ?? b.y, b.y, alpha), z = lerp(b.pz ?? b.z, b.z, alpha);
-      const show = !hidden && this._inSight(x, y);
+      // Height: the ground under the body (raised floors, ramps) plus its own.
+      const x = lerp(b.px ?? b.x, b.x, alpha), y = lerp(b.py ?? b.y, b.y, alpha), z = lerp(b.pz ?? b.z, b.z, alpha) + (b.gz || 0);
+      // The character you're following is always drawn (never lost in the fog).
+      const show = !hidden && (b.id === this._followBody?.id || this._inSight(x, y));
       c.root.visible = show;
       c.shadow.visible = show;
       if (hidden) continue;
       animateCharacter(c, b, x, y, z, dt, clock, world.P);
+      updateCosmetics(c, dt, clock, Math.hypot(b.vx, b.vy));
+      updateEmote(c, clock);
+      if (b.victory) poseCharacter(c, b.victory, clock - (b.victoryAt || 0));
       // Splash into the sea
       if (b.falling && !c.anim.splashed && c.root.position.y < SEA_Y + 0.5) {
         c.anim.splashed = true;
@@ -2174,6 +2431,14 @@ export class Renderer3D {
           break;
         }
         case "finish": P.confetti({ ...pos, y: 1 }, 50); break;
+        case "emote": if (c) showEmote(c, e.emote, world.clock); break;
+        case "grab": P.burst({ ...pos, y: 1.1 }, 6, 0xffffff, 2, 0.25, 0.1, { vy: 1 }); break;
+        case "shove": {
+          P.burst({ ...pos, y: 1 }, 10, 0x40d9ff, 4, 0.35, 0.12, { vy: 2, g: 6 });
+          if (c) { c.anim.spin.set((e.dy || 0) * 6, 0, -(e.dx || 0) * 6); c.anim.ragdoll = 0.3; }
+          break;
+        }
+        case "breakfree": P.burst({ ...pos, y: 1 }, 12, 0xffe066, 3, 0.4, 0.12, { vy: 3, g: 6 }); break;
         case "checkpoint": P.burst({ ...pos, y: 0.8 }, 18, 0x3c9cff, 4, 0.7, 0.18, { vy: 4, g: 8 }); break;
         case "cannon": P.burst({ ...pos, y: 1.6 }, 10, 0xffffff, 3, 0.5, 0.2, { vy: 2, grow: 1.2 }); break;
         case "pad": P.burst({ ...pos, y: 0.6 }, 14, 0x3dffb8, 3, 0.5, 0.12, { vy: 4, g: 6 }); break;
@@ -2201,8 +2466,10 @@ export class Renderer3D {
     if (!f) f = world.bodies.filter((b) => !b.hidden && !b.eliminated).sort((a, b) => a.y - b.y)[0];
     const target = new THREE.Vector3(this.center.x, 0, this.center.z);
     if (f) {
-      // Ground-level target: the camera doesn't bob up and down with every jump.
-      target.set(lerp(f.px ?? f.x, f.x, alpha) * S, 0, lerp(f.py ?? f.y, f.y, alpha) * S);
+      // Ground-level target: the camera doesn't bob up and down with every jump,
+      // but it does follow the ground up stairs and ledges (smoothly).
+      this.camGz = lerp(this.camGz ?? 0, (f.gz || 0) * S, Math.min(1, dt * 3));
+      target.set(lerp(f.px ?? f.x, f.x, alpha) * S, this.camGz, lerp(f.py ?? f.y, f.y, alpha) * S);
       // Goal Rush: start out looking toward the goal your team attacks.
       if (L.ball && this.mode === "play" && this._facedFor !== world && f.team >= 0) {
         this._facedFor = world;
@@ -2254,6 +2521,7 @@ export class Renderer3D {
       this.camLook.lerp(look, damp(kLook, dt));
     }
     cam.position.copy(this.camPos);
+    if (this.shake > 0 && this.reduced) this.shake = 0;
     if (this.shake > 0) {
       cam.position.x += (Math.random() - 0.5) * this.shake;
       cam.position.y += (Math.random() - 0.5) * this.shake;
@@ -2288,7 +2556,8 @@ export class Renderer3D {
    * ("auto" adapts resolution to keep frames smooth, "high" always renders
    * sharp, "low" renders at reduced resolution for slower computers).
    */
-  applySettings({ sensitivity = 1, invertY = false, quality = "auto" } = {}) {
+  applySettings({ sensitivity = 1, invertY = false, quality = "auto", reducedMotion = false } = {}) {
+    this.reduced = reducedMotion;
     this.sensitivity = sensitivity;
     this.invertY = invertY;
     this.quality = quality;
@@ -2315,8 +2584,13 @@ export class Renderer3D {
     }
     this.orbitTarget.lerp(target, damp(12, dt));
     const base = { follow: 11, chase: 9, fit: 12 }[world.level.camera] ?? 11;
-    const dist = base * this.zoom;
-    const cp = Math.cos(this.camPitch), sp = Math.sin(this.camPitch);
+    // At the start of a race: higher and further back, to see the course and the
+    // pack, easing in to the usual view over the first seconds.
+    const startK = world.type === "race" && this.mode === "play"
+      ? clamp(1 - (world.status === "countdown" ? 0 : world.time) / 3, 0, 1) : 0;
+    const dist = base * this.zoom * (1 + 0.55 * ease(startK));
+    const pitch = this.camPitch + 0.22 * ease(startK);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
     const fx = Math.sin(this.camYaw), fz = -Math.cos(this.camYaw); // where the camera faces, on the ground
     const p = this.orbitTarget;
     const pivotY = p.y + 1.5;
@@ -2324,15 +2598,19 @@ export class Renderer3D {
     if (pos.y < 0.6) pos.y = 0.6; // never dip under the floor
     const look = tmpV2.set(p.x + fx * 1.5, pivotY, p.z + fz * 1.5);
     // Glide in from the previous camera (e.g. the intro fly-over) after a mode change.
-    this.blend = Math.min(1, (this.blend ?? 1) + dt / 0.9);
+    // Timed by the clock, not by frames: on a slow device the glide must still end
+    // in under a second, or the camera is left far away from your character.
+    this.blend = Math.min(1, Math.max(this.blend ?? 1, (performance.now() - (this.blendStart ?? 0)) / 900));
     const k = ease(this.blend);
     this.camPos.lerpVectors(this.blendFromPos, pos, k);
     this.camLook.lerpVectors(this.blendFromLook, look, k);
+
   }
 
   // ------------------------------------------------------------ frame
 
   draw(world, followId, dt, alpha = 1) {
+    this._followBody = world?.bodies.find((b) => b.id === followId) || null;
     if (!world) return;
     dt = Math.min(dt, 0.1);
     // Resize right before rendering (resizing clears the canvas), and pick up
@@ -2435,22 +2713,96 @@ export class CharacterPreview {
     this.body = { vx: 0, vy: 0, vz: 0, fx: 0, fy: -1, stun: 0, squash: 0, falling: false, diving: false, sliding: false, crown: false };
   }
 
-  draw(target, color, crown = false) {
-    if (color !== this.color) {
+  /**
+   * Draw a character into a 2D canvas. ``look``: cosmetics to wear; ``pose``:
+   * a victory pose to hold (the locker and the crown screen); ``emote``: an
+   * emote to play now.
+   */
+  draw(target, color, crown = false, look = null, pose = null, emote = null) {
+    const key = `${color}|${JSON.stringify(look || {})}`;
+    if (key !== this.key) {
       if (this.char) this.scene.remove(this.char.root);
-      this.char = buildCharacter(this.A, color, "", false);
+      this.char = buildCharacter(this.A, color, "", false, look);
       this.scene.add(this.char.root);
-      this.color = color;
+      this.key = key;
     }
     const t = performance.now() / 1000;
+    if (pose !== this.pose) { this.pose = pose; this.poseAt = t; }
+    if (emote) showEmote(this.char, emote, t);
     this.body.crown = crown;
     animateCharacter(this.char, this.body, 0, 0, 0, 1 / 60, t, { max_speed: 230, jump_speed: 380 });
     this.char.root.rotation.y = Math.sin(t * 0.8) * 0.5; // face the camera (-Z)
+    updateCosmetics(this.char, 1 / 60, t, 0);
+    updateEmote(this.char, t);
+    if (pose) poseCharacter(this.char, pose, t - this.poseAt);
     this.char.shadow.visible = false;
     this.gl.render(this.scene, this.camera);
     const g = target.getContext("2d");
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, target.width, target.height);
     g.drawImage(this.canvas, 0, 0, target.width, target.height);
+  }
+
+  /**
+   * The podium: up to three characters on steps (1st in the middle, higher),
+   * each holding its victory pose. entries: [{color, look, pose}] in finishing order.
+   */
+  drawPodium(target, entries) {
+    const key = JSON.stringify(entries.map((e) => [e.color, e.look, e.pose]));
+    if (key !== this.podiumKey) {
+      if (this.podium) this.scene.remove(this.podium.group);
+      const group = new THREE.Group();
+      const chars = [];
+      const spots = [[0, 1.0], [-1.9, 0.6], [1.9, 0.3]];   // x and step height for 1st, 2nd, 3rd
+      const steps = [0xffd23f, 0xd6dbe6, 0xe0a36a];
+      entries.slice(0, 3).forEach((e, i) => {
+        const [x, h] = spots[i];
+        const step = new THREE.Mesh(new THREE.BoxGeometry(1.7, h, 1.4), new THREE.MeshStandardMaterial({ color: steps[i], roughness: 0.5 }));
+        step.position.set(x, h / 2 - 1.2, 0);
+        group.add(step);
+        const c = buildCharacter(this.A, e.color, "", false, e.look);
+        c.root.position.set(x, h - 1.2, 0);
+        c.root.scale.setScalar(i === 0 ? 0.95 : 0.8);
+        c.shadow.visible = false;
+        group.add(c.root);
+        chars.push({ c, pose: e.pose || "wave_pose", crown: i === 0 });
+      });
+      this.scene.add(group);
+      this.podium = { group, chars, t0: performance.now() / 1000 };
+      this.podiumKey = key;
+    }
+    if (this.char) this.char.root.visible = false;
+    this.podium.group.visible = true;
+    const t = performance.now() / 1000;
+    for (const { c, pose, crown } of this.podium.chars) {
+      this.body.crown = crown;
+      const keep = c.root.position.clone();
+      animateCharacter(c, this.body, keep.x / S, keep.z / S, keep.y / S, 1 / 60, t, { max_speed: 230, jump_speed: 380 });
+      c.root.position.copy(keep);
+      c.root.rotation.y = 0;   // face the camera (at -Z)
+      updateCosmetics(c, 1 / 60, t, 0);
+      poseCharacter(c, pose, t - this.podium.t0);
+    }
+    // Render at the podium canvas's own shape (not the square preview's).
+    const cam = this.camera;
+    const before = cam.position.clone();
+    this.gl.setSize(target.width, target.height, false);
+    cam.aspect = target.width / target.height;
+    cam.updateProjectionMatrix();
+    cam.position.set(0, 1.5, -9.8);
+    cam.lookAt(0, 0.5, 0);
+    this.gl.render(this.scene, cam);
+    const g = target.getContext("2d");
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, target.width, target.height);
+    g.drawImage(this.canvas, 0, 0, target.width, target.height);
+    // Back to the square preview (resizing clears the drawing, so copy it first).
+    this.gl.setSize(280, 280, false);
+    cam.aspect = 1;
+    cam.updateProjectionMatrix();
+    cam.position.copy(before);
+    cam.lookAt(0, 1.05, 0);
+    this.podium.group.visible = false;
+    if (this.char) this.char.root.visible = true;
   }
 }
